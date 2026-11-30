@@ -81,11 +81,51 @@ export function UserReports({ lines, total, dailyKwh, loads, city, customer }: {
     const dp = Number(digits(diesel)); if (!(dp > 0)) throw new Error("أدخل سعر لتر الديزل");
     const ry = Number(digits(repYear)); const rp = Number(digits(repPct));
     if (batteryCapex > 0 && (!(ry >= 0 && ry <= 25) || !(rp >= 0 && rp <= 200))) throw new Error("تحقق من سنة ونسبة استبدال البطاريات");
-    const { feasibility } = await import("@/lib/feasibility-calc"); const { feasibilityHtml } = await import("@/lib/feasibility-report");
-    const sim = simulate({ ...spec!, dailyKwh, loads: loads ?? null }, SANAA_SITE);
+    const [{ feasibility }, { simulateDay }, { feasibilityHtml }] = await Promise.all([
+      import("@/lib/feasibility-calc"),
+      import("@/lib/feasibility-day"),
+      import("@/lib/feasibility-report"),
+    ]);
+    const site = await siteFn({ data: { city: cty, tilt: 15, dir: "s" } }).catch(() => SANAA_SITE);
+    const sim = simulate({ ...spec!, dailyKwh, loads: loads ?? null }, site);
     const annualKwh = Math.round(dailyKwh ? Math.min(sim.produced, dailyKwh * 365) : sim.produced);
     const f = feasibility({ capex: total, annualKwh, dieselPrice: dp, batteryCapex, batteryReplaceYear: ry, batteryReplacePct: rp / 100 });
-    setView({ title: "دراسة الجدوى الاقتصادية", html: feasibilityHtml(f, { company: company.trim(), city: CITY_AR[cty] ?? "صنعاء", reference: "ACTES-F-" + Date.now().toString().slice(-6), kwp: sim.kwp, invKw: spec!.kw * spec!.invCount, batKwh: spec!.batKwh, invName: itemLabel(items.inverter), batName: itemLabel(items.battery) }), file: `دراسة جدوى - ${company.trim()}` });
+    const day = simulateDay({ dailyPvKwh: sim.produced / 365, batKwh: spec!.batKwh, invKw: spec!.kw * spec!.invCount, loads: loads ?? null, dailyLoadKwh: dailyKwh });
+    const pos = lines.filter((l) => l.qty > 0);
+    const firstSpecs = (cats: string[], fallback: string) => pos.filter((l) => l.category && cats.includes(l.category)).flatMap((l) => l.specs ?? []).slice(0, 3).join(" • ") || fallback;
+    const hasCat = (cats: string[]) => pos.some((l) => l.category && cats.includes(l.category));
+    const panelBrand = items.panel?.brand ? `${items.panel.brand} ` : "";
+    const equipment = [
+      { component: "الألواح الشمسية", qtyPower: `${spec!.panels} لوح ${panelBrand}${spec!.panelW}W — ${sim.kwp.toFixed(2)} kWp`, spec: firstSpecs(["panels"], "ألواح شمسية عالية الكفاءة Tier-1 ثنائية الوجه") },
+      { component: "الإنفرترات الهجينة", qtyPower: itemLabel(items.inverter) || `${spec!.invCount} × ${spec!.kw} kW`, spec: firstSpecs(["inverters"], "تحويل نقي Pure Sine، تتبع MPPT متعدد، حماية من الغبار والرطوبة، مراقبة عن بعد") },
+      ...(spec!.batKwh > 0 ? [{ component: "سعة التخزين", qtyPower: `${items.battery?.qty ? `${items.battery.qty} بطارية ` : ""}${itemLabel(items.battery)} — ${spec!.batKwh} kWh`, spec: firstSpecs(["batteries"], "كيمياء LiFePO4 آمنة، عمق تفريغ 90%، نظام إدارة بطاريات BMS ذكي") }] : []),
+      ...(hasCat(["cables", "ac_cables"]) ? [{ component: "كابلات DC/AC", qtyPower: "حسب التصميم الهندسي", spec: firstSpecs(["cables", "ac_cables"], "كابلات شمسية مقاومة للأشعة فوق البنفسجية، مقاطع محسوبة لفاقد جهد أقل من 2%") }] : []),
+      ...(hasCat(["dc_boxes", "ac_panels", "grounding", "lightning"]) ? [{ component: "الحمايات", qtyPower: "لوحات DC و AC", spec: firstSpecs(["dc_boxes", "ac_panels", "grounding", "lightning"], "قواطع وفيوزات DC، مانعات صواعق SPD، تأريض كامل للمنظومة") }] : []),
+      ...(hasCat(["mounts"]) ? [{ component: "الهياكل", qtyPower: "هياكل تثبيت", spec: firstSpecs(["mounts"], "حديد مجلفن أو ألمنيوم مقاوم للصدأ وبزاوية ميل مثالية") }] : []),
+    ];
+    setView({
+      title: "دراسة الجدوى الاقتصادية",
+      html: feasibilityHtml(f, {
+        company: company.trim(),
+        city: CITY_AR[cty] ?? "صنعاء",
+        reference: `ACT-FS-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}`,
+        kwp: sim.kwp,
+        panels: spec!.panels,
+        panelW: spec!.panelW,
+        panelLabel: `${spec!.panels} لوح ${panelBrand}${spec!.panelW}W`,
+        invKw: spec!.kw * spec!.invCount,
+        invCount: spec!.invCount,
+        invName: itemLabel(items.inverter),
+        batKwh: spec!.batKwh,
+        batCount: items.battery?.qty,
+        batName: itemLabel(items.battery),
+        areaM2: sim.area,
+        gcrPct: sim.gcr,
+        equipment,
+        day,
+      }),
+      file: `دراسة جدوى - ${company.trim()}`,
+    });
   });
   const printHtml = () => { const w = window.open("", "_blank"); if (!w || !view?.html) return; w.document.write(view.html.replace("</body>", "<script>onload=()=>print()</script></body>")); w.document.close(); };
   const close = () => { if (view?.url) URL.revokeObjectURL(view.url); setView(null); };
