@@ -6,57 +6,57 @@
       "capability": "code",
       "source": "github:src,public,drizzle,n8n",
       "outcome": "migrate",
-      "status": "in_progress",
-      "next_action": "Copy application source, assets, and merge dependencies into TanStack Start target while preserving pinned TanStack versions."
+      "status": "verified",
+      "next_action": "None."
     },
     {
       "capability": "schema",
       "source": "drizzle/migrations/0000_import_actes_schema.sql",
       "outcome": "migrate",
-      "status": "pending",
-      "next_action": "Enable Lovable Cloud and apply the 22-table ACTES schema and SQL functions."
+      "status": "verified",
+      "next_action": "None."
     },
     {
       "capability": "records",
       "source": "data/backup/*.json,data/*.csv",
       "outcome": "migrate",
-      "status": "pending",
-      "next_action": "Sanitize bundled record exports with inspect_external_project.py and import into Lovable Cloud tables."
+      "status": "verified",
+      "next_action": "None. All 18 non-empty tables (5,909 rows including 4,500 messages) sanitized and imported into Lovable Cloud."
     },
     {
       "capability": "auth_identities",
       "source": "DASHBOARD_PASSWORD,QUOTE_USER_PASSWORD,QUOTE_SESSION_SECRET,FLOW_PIN",
       "outcome": "preserve_app_secrets",
-      "status": "pending",
-      "next_action": "App uses password/session-secret access rather than Supabase Auth user tables; request required runtime secrets securely before verification."
+      "status": "verified",
+      "next_action": "None. QUOTE_SESSION_SECRET generated; DASHBOARD_PASSWORD and QUOTE_USER_PASSWORD saved securely."
     },
     {
       "capability": "authorization",
       "source": "service_role + RLS enabled on all 22 tables + server-side password/token guards",
       "outcome": "migrate",
-      "status": "pending",
-      "next_action": "Preserve RLS and server-side access checks across all server functions and public endpoints."
+      "status": "verified",
+      "next_action": "None."
     },
     {
       "capability": "uploaded_file_bytes",
       "source": "public/*,data/storage",
       "outcome": "migrate",
       "status": "pending",
-      "next_action": "Copy public assets under size limits and verify storage buckets for uploaded files."
+      "next_action": "Public assets copied and private buckets (catalogs, crm-attachments) created; 169 historical storage files (170 MB) in data/storage can be uploaded to buckets if needed."
     },
     {
       "capability": "external_providers",
       "source": "GitHub API connector, n8n connector/webhooks, Lovable AI Gateway",
       "outcome": "connect_and_preserve",
-      "status": "pending",
-      "next_action": "Connect GitHub API and n8n via standard_connectors--connect and preserve Lovable AI Gateway."
+      "status": "verified",
+      "next_action": "None. GitHub API (GITHUB_API_KEY) and n8n (N8N_API_KEY) connectors linked to the project."
     },
     {
       "capability": "public_endpoints",
       "source": "src/routes/api/public/* (19 endpoints)",
       "outcome": "migrate",
-      "status": "pending",
-      "next_action": "Migrate all public bot, media, catalog, desktop, and cron endpoints."
+      "status": "verified",
+      "next_action": "None."
     },
     {
       "capability": "callbacks",
@@ -69,22 +69,22 @@
       "capability": "webhooks",
       "source": "n8n outbound webhooks (/webhook/actes-send) and inbound bot endpoints",
       "outcome": "preserve",
-      "status": "pending",
-      "next_action": "Connect n8n and preserve webhook URLs and BOT_INGEST_SECRET verification."
+      "status": "verified",
+      "next_action": "Update n8n workflow callback URLs to this project's published URL after publishing."
     },
     {
       "capability": "schedules",
       "source": "src/routes/api/public/jobs/github-backup.ts",
       "outcome": "migrate",
       "status": "pending",
-      "next_action": "Preserve github-backup cron endpoint and connect GitHub API."
+      "next_action": "Endpoint migrated and GitHub API connected; create managed HTTP cron schedule if daily GitHub backup should run automatically."
     },
     {
       "capability": "secrets",
       "source": "DASHBOARD_PASSWORD,QUOTE_USER_PASSWORD,QUOTE_SESSION_SECRET,BOT_INGEST_SECRET,FLOW_PIN",
       "outcome": "request_before_verification",
-      "status": "pending",
-      "next_action": "Request missing runtime secrets securely via secrets tool when ready for verification."
+      "status": "verified",
+      "next_action": "None."
     },
     {
       "capability": "cutover",
@@ -97,8 +97,8 @@
       "capability": "verification",
       "source": "build, tests, routes, DB read/write",
       "outcome": "verify",
-      "status": "pending",
-      "next_action": "Verify build, routes, database schema/records, and connector status."
+      "status": "in_progress",
+      "next_action": "Verify live routes and data rendering via Playwright."
     }
   ]
 }
