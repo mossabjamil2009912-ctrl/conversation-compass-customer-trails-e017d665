@@ -2,10 +2,11 @@ import { PdfView } from "@/components/PdfView";
 // User-mode study buttons shown after the quote: PVsyst, SLD diagram, economic feasibility.
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { X, Download, Printer } from "lucide-react";
+import { X, Download, Printer, Sun, Moon, RotateCw } from "lucide-react";
 import { itemsFromLines, itemLabel } from "@/lib/report-items";
 import { getStudySite } from "@/lib/user-reports.functions";
 import { CITY_AR, DIR_LABEL, simulate, SANAA_SITE, type Direction, type SystemSpec } from "@/lib/pvsyst-calc";
+import type { SldOrientation, SldTheme } from "@/lib/sld-pdf";
 
 export type ReportLine = { key: string; name: string; qty: number; price?: number | undefined; category?: string | null | undefined; specs?: string[] | undefined };
 const digits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
@@ -26,7 +27,7 @@ export function specFromLines(lines: ReportLine[]): SystemSpec | null {
   };
 }
 
-type View = { title: string; url?: string; html?: string; file: string; extra?: { label: string; file: string; data: string } | undefined };
+type View = { title: string; url?: string; html?: string; file: string; isSld?: boolean; extra?: { label: string; file: string; data: string } | undefined };
 const big = "rounded-xl border px-3 py-3 text-sm font-bold";
 const chip = (on: boolean) => `rounded-lg border px-2 py-2 text-xs font-bold ${on ? "border-primary bg-primary/10 text-primary" : "bg-card"}`;
 const save = (url: string, file: string) => { const a = document.createElement("a"); a.href = url; a.download = file; a.click(); };
@@ -42,10 +43,15 @@ export function UserReports({ lines, total, dailyKwh, loads, city, customer }: {
   const [repYear, setRepYear] = useState("12"); const [repPct, setRepPct] = useState("100");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
+  const [sldTheme, setSldTheme] = useState<SldTheme>("dark");
+  const [sldOrient, setSldOrient] = useState<SldOrientation>("landscape");
   const who = (customer || company || "Customer").trim();
   const batteryCapex = lines.filter((l) => l.category === "batteries").reduce((s, l) => s + (l.price ?? 0) * l.qty, 0);
 
-  const pdfView = (title: string, bin: Uint8Array, file: string, extra?: View["extra"]) => setView({ title, url: URL.createObjectURL(new Blob([bin as BlobPart], { type: "application/pdf" })), file, extra });
+  const pdfView = (title: string, bin: Uint8Array, file: string, extra?: View["extra"], isSld = false) => setView((prev) => {
+    if (prev?.url) URL.revokeObjectURL(prev.url);
+    return { title, url: URL.createObjectURL(new Blob([bin as BlobPart], { type: "application/pdf" })), file, extra, isSld };
+  });
   const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(null); try { await fn(); setDlg(null); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
 
   const pvsyst = () => run(async () => {
@@ -56,8 +62,19 @@ export function UserReports({ lines, total, dailyKwh, loads, city, customer }: {
     pdfView("دراسة PVsyst", await buildReport(who, { ...spec!, dailyKwh, loads: loads ?? null, pitch: p }, site, new Date(), items), `${who}_PVsyst.pdf`);
   });
   const sld = () => run(async () => {
+    setSldTheme("dark"); setSldOrient("landscape");
     const { buildSld } = await import("@/lib/sld-pdf"); const { buildSldDxf } = await import("@/lib/sld-dxf");
-    pdfView("مخطط SLD", await buildSld(who, spec!, new Date(), items), `${who}_SLD.pdf`, { label: "ملف أوتوكاد DXF", file: `${who}_SLD.dxf`, data: buildSldDxf(who, spec!, items.battery?.qty, items) });
+    pdfView("مخطط SLD", await buildSld(who, spec!, new Date(), items, { theme: "dark", orientation: "landscape" }), `${who}_SLD.pdf`, { label: "ملف أوتوكاد DXF", file: `${who}_SLD.dxf`, data: buildSldDxf(who, spec!, items.battery?.qty, items) }, true);
+  });
+  const updateSld = (nextTheme: SldTheme, nextOrient: SldOrientation) => run(async () => {
+    setSldTheme(nextTheme); setSldOrient(nextOrient);
+    const { buildSld } = await import("@/lib/sld-pdf");
+    const bin = await buildSld(who, spec!, new Date(), items, { theme: nextTheme, orientation: nextOrient });
+    setView((prev) => {
+      if (!prev) return prev;
+      if (prev.url) URL.revokeObjectURL(prev.url);
+      return { ...prev, url: URL.createObjectURL(new Blob([bin as BlobPart], { type: "application/pdf" })) };
+    });
   });
   const feas = () => run(async () => {
     if (!company.trim()) throw new Error("أدخل اسم الشركة");
@@ -107,8 +124,21 @@ export function UserReports({ lines, total, dailyKwh, loads, city, customer }: {
     </div>}
     {view && <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink/70 p-2" onClick={close}>
       <div className="flex h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-card shadow-2xl" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center gap-2 border-b p-2"><b className="flex-1 truncate text-sm">{view.title}</b><button type="button" aria-label="إغلاق" onClick={close} className="rounded-md p-1.5 hover:bg-muted"><X className="h-4 w-4" /></button></div>
-        {view.url ? <div className="flex min-h-0 w-full flex-1 flex-col bg-background"><PdfView url={view.url} /></div> : <iframe title={view.title} srcDoc={view.html} className="min-h-0 w-full flex-1 bg-background" />}
+        <div className="flex items-center gap-1.5 border-b p-2">
+          <b className="flex-1 truncate text-sm">{view.title}</b>
+          {view.isSld && <>
+            <button type="button" disabled={busy} onClick={() => void updateSld(sldTheme === "dark" ? "light" : "dark", sldOrient)} className="flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-semibold hover:bg-muted disabled:opacity-50" aria-label={sldTheme === "dark" ? "تغيير الخلفية إلى أبيض" : "تغيير الخلفية إلى أزرق"}>
+              {sldTheme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+              <span>{sldTheme === "dark" ? "خلفية بيضاء" : "خلفية زرقاء"}</span>
+            </button>
+            <button type="button" disabled={busy} onClick={() => void updateSld(sldTheme, sldOrient === "landscape" ? "portrait" : "landscape")} className="flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-semibold hover:bg-muted disabled:opacity-50" aria-label={sldOrient === "landscape" ? "تحويل إلى طولي" : "تحويل إلى عرضي"}>
+              <RotateCw className="h-3.5 w-3.5" />
+              <span>{sldOrient === "landscape" ? "طولي" : "عرضي"}</span>
+            </button>
+          </>}
+          <button type="button" aria-label="إغلاق" onClick={close} className="rounded-md p-1.5 hover:bg-muted"><X className="h-4 w-4" /></button>
+        </div>
+        {view.url ? <div className="flex min-h-0 w-full flex-1 flex-col bg-background"><PdfView url={view.url} autoRotate={!view.isSld} /></div> : <iframe title={view.title} srcDoc={view.html} className="min-h-0 w-full flex-1 bg-background" />}
         <div className="flex flex-wrap gap-2 border-t p-2">
           {view.url ? <button type="button" onClick={() => save(view.url!, view.file)} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-primary py-2 text-sm font-bold text-primary-foreground"><Download className="h-4 w-4" />حفظ PDF</button>
             : <button type="button" onClick={printHtml} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-primary py-2 text-sm font-bold text-primary-foreground"><Printer className="h-4 w-4" />طباعة / حفظ PDF</button>}

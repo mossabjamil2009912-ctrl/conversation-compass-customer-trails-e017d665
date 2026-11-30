@@ -4,10 +4,10 @@ import { RotateCw, ZoomIn, ZoomOut } from "lucide-react";
 
 // Renders every PDF page as a sharp image so phones show it inline.
 // Wide pages (like the SLD) turn sideways on portrait phones to fill the screen; zoom stays crisp.
-export function PdfView({ url }: { url: string }) {
+export function PdfView({ url, autoRotate = true }: { url: string; autoRotate?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
   const [err, setErr] = useState("");
-  const [rotate, setRotate] = useState<boolean | null>(null);
+  const [rotate, setRotate] = useState<boolean | null>(autoRotate ? null : false);
   const [zoom, setZoom] = useState(1);
   const scroller = useRef<HTMLDivElement>(null);
   const zoomRef = useRef(1);
@@ -93,8 +93,8 @@ export function PdfView({ url }: { url: string }) {
         if (!el || dead) return;
         const first = (await doc.getPage(1)).getViewport({ scale: 1 });
         const portraitScreen = window.innerHeight > window.innerWidth;
-        const turn = rotate ?? (first.width > first.height * 1.3 && portraitScreen);
-        if (rotate === null) { setRotate(turn); return; }
+        const turn = autoRotate ? (rotate ?? (first.width > first.height * 1.3 && portraitScreen)) : false;
+        if (autoRotate && rotate === null) { setRotate(turn); return; }
         const out: HTMLCanvasElement[] = [];
         const dpr = window.devicePixelRatio || 1;
         for (let i = 1; i <= doc.numPages && !dead; i++) {
@@ -120,14 +120,14 @@ export function PdfView({ url }: { url: string }) {
       } catch (e) { if (!dead) setErr((e as Error).message); }
     })();
     return () => { dead = true; };
-  }, [url, rotate, sharpZoom]);
+  }, [url, rotate, sharpZoom, autoRotate]);
   const btn = "flex h-9 w-9 items-center justify-center rounded-full bg-card text-foreground shadow border border-border";
   return (
     <div ref={scroller} className="relative min-h-0 w-full flex-1 cursor-grab overflow-auto bg-muted p-2 select-none" style={{ touchAction: "pan-x pan-y" }}>
       <div className="sticky top-0 z-10 flex justify-end gap-2 pb-2" dir="ltr">
         <button type="button" aria-label="تصغير" className={btn} onClick={() => zoomAt(zoom - 0.5)}><ZoomOut className="h-4 w-4" /></button>
         <button type="button" aria-label="تكبير" className={btn} onClick={() => zoomAt(zoom + 0.5)}><ZoomIn className="h-4 w-4" /></button>
-        <button type="button" aria-label="عرض أفقي" className={btn} onClick={() => setRotate((r) => !r)}><RotateCw className="h-4 w-4" /></button>
+        {autoRotate && <button type="button" aria-label="عرض أفقي" className={btn} onClick={() => setRotate((r) => !r)}><RotateCw className="h-4 w-4" /></button>}
       </div>
       {err ? <p className="p-4 text-center text-sm text-destructive">تعذر عرض التقرير: {err}</p> : null}
       <div ref={box} style={{ width: `${zoom * 100}%` }}><p className="p-6 text-center text-sm text-muted-foreground">جارٍ تحميل التقرير...</p></div>
