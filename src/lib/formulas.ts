@@ -125,7 +125,59 @@ export function quoteStringLayout(lines: { key: string; name: string; qty: numbe
 }
 // HV battery accessories: at least hvMinBat batteries; BCU = ⌈n ÷ perBcu⌉ (full groups first, remainder last);
 // EBC = number of groups holding more than ebcOver batteries; DC protection = BCU.
-export const hvAccessories = (bat: number, f: Formulas = F) => {
+export type VoltageRange = { min: number; max: number };
+export const HV_BAT_VOLTAGE: Record<string, VoltageRange> = {
+  INV_DEYE_30K_3P_HV: { min: 160, max: 800 },
+  INV_DEYE_50K_3P_HV: { min: 160, max: 800 },
+  INV_DEYE_80K_3P_HV: { min: 160, max: 1000 },
+  INV_DEYE_125K_3P_HV: { min: 160, max: 1000 },
+  INV_SOLIS_30K_3P_HV: { min: 150, max: 800 },
+  INV_SOLIS_50K_3P_HV: { min: 150, max: 800 },
+  INV_SOLIS_80K_3P_HV: { min: 300, max: 950 },
+  INV_SOLIS_125K_3P_HV: { min: 300, max: 950 },
+};
+export const HV_BAT_MODULE_V: Record<string, { nom: number; max: number }> = {
+  BAT_HITHIUM_16K_HV: { nom: 51.2, max: 58.4 },
+  BAT_PYLON_M1_4_74K: { nom: 32, max: 36 },
+  BAT_PYLON_M5_15_68K: { nom: 64, max: 71 },
+  BAT_PYLON_M1D_18K: { nom: 57.6, max: 65.7 },
+  BAT_PYLON_REEFMAGIC_7_5K: { nom: 73.6, max: 82.8 },
+};
+export function inverterBatVoltageRange(invKey?: string, specs?: string[]): VoltageRange | null {
+  const line = (specs ?? []).find((s) => /مدى جهد البطارية|فولتية البطاريات|battery.*voltage/i.test(s));
+  if (line) {
+    const m = line.match(/(\d+(?:\.\d+)?)\s*[-–—~]\s*(\d+(?:\.\d+)?)/);
+    if (m) {
+      const a = Number(m[1]), b = Number(m[2]);
+      const min = Math.min(a, b), max = Math.max(a, b);
+      if (min >= 100 && max > min) return { min, max };
+    }
+  }
+  return invKey && HV_BAT_VOLTAGE[invKey] ? HV_BAT_VOLTAGE[invKey]! : null;
+}
+export function hvRackSeries(invRange: VoltageRange | null | undefined, moduleV: number, moduleMaxV = moduleV, hwMin = 1, hwMax = Infinity) {
+  if (!invRange || !(moduleV > 0)) return { min: hwMin, max: hwMax };
+  const vMin = Math.ceil(invRange.min / moduleV - 1e-9);
+  const vMax = Math.floor(invRange.max / (moduleMaxV > 0 ? moduleMaxV : moduleV) + 1e-9);
+  const min = Math.max(hwMin, vMin);
+  const max = Math.max(min, Math.min(hwMax, vMax));
+  return { min, max };
+}
+export function hvRackPlan(bat: number, minSeries: number, maxSeries: number) {
+  let n = Math.max(minSeries, Math.ceil(bat));
+  const racks = Math.max(1, Math.ceil(n / maxSeries));
+  if (Math.floor(n / racks) < minSeries) n = racks * minSeries;
+  return { bat: n, racks, perMin: Math.floor(n / racks), perMax: Math.ceil(n / racks) };
+}
+export const hvAccessories = (bat: number, f: Formulas = F, invRange?: VoltageRange | null) => {
+  if (invRange) {
+    const mod = HV_BAT_MODULE_V["BAT_HITHIUM_16K_HV"]!;
+    const { min, max } = hvRackSeries(invRange, mod.nom, mod.max, f.hvMinBat, f.hvBatPerBcu);
+    const plan = hvRackPlan(bat, min, max);
+    const big = plan.bat % plan.racks;
+    const ebc = big * (plan.perMax > f.ebcOver ? 1 : 0) + (plan.racks - big) * (plan.perMin > f.ebcOver ? 1 : 0);
+    return { bat: plan.bat, bcu: plan.racks, ebc, bdc: plan.racks };
+  }
   const n = Math.max(f.hvMinBat, Math.ceil(bat));
   const bcu = Math.ceil(n / f.hvBatPerBcu);
   const last = n - (bcu - 1) * f.hvBatPerBcu;
@@ -140,6 +192,79 @@ export const dcBoxes = (strings: number, f: Formulas = F) => {
 };
 // AC breaker amps = W / V × safety (single) or W / (√3×380) × safety (three).
 export const acBreakerAmps = (watts: number, three: boolean, f: Formulas = F) => (watts / (three ? f.acThreeDiv : f.acSingleV)) * f.acSafety;
+export const STANDARD_BREAKERS = [16, 20, 25, 32, 40, 50, 63, 80, 100, 125, 160, 175, 200, 250, 300, 400, 600, 630, 800, 1000, 1250, 1600, 2000];
+export const standardBreaker = (amps: number) => STANDARD_BREAKERS.find((b) => b >= amps - 1e-9) ?? Math.ceil(amps);
+export function acPanelSpecsInfo(item: EqItem) {
+  const specs = specsOfItem(item);
+  const text = `${item.name} ${specs.join(" ")}`;
+  const kwTag = Number((item.name.match(/(\d+)\s*kw/i) ?? [])[1] ?? 0);
+  const is3P = /4P|3\s*فاز|3P|\b(?:30|50|80|125)\s*kw/i.test(text);
+  const is1P = /2P|سنجل|1\s*فاز|1P/i.test(text) && !is3P;
+  const breakerAmps = specs.map((s) => Number((s.match(/(?:MCB|MCCB)[^0-9]*?(?:\d+P\s*)?(\d+)\s*A\b/i) ?? s.match(/(\d+)\s*A\b/i) ?? [])[1] ?? 0)).filter((n) => n > 0);
+  const branchLine = specs.find((s) => /فرعي|branch|sub/i.test(s)) ?? "";
+  const mainLine = specs.find((s) => /رئيسي|main/i.test(s)) ?? "";
+  return {
+    kwTag, is3P, is1P,
+    amps: breakerAmps.length ? Math.min(...breakerAmps) : 0,
+    branchA: Number((branchLine.match(/(\d+)\s*A\b/i) ?? [])[1] ?? 0),
+    branches: Number((branchLine.match(/عدد\s*\((\d+)\)/) ?? [])[1] ?? 0),
+    mainA: Number((mainLine.match(/(\d+)\s*A\b/i) ?? [])[1] ?? 0),
+  };
+}
+export function pickAcPanel(ok: EqItem[], invLines: { key: string; qty: number }[], three: boolean, f: Formulas = F) {
+  const invQty = invLines.reduce((s, l) => s + l.qty, 0);
+  const kws = invLines.map((l) => ({ kw: Number((l.key.match(/_(\d+(?:_\d+)?)K/i) ?? [])[1]?.replace("_", ".") ?? 0), qty: l.qty }));
+  const totalKw = kws.reduce((s, x) => s + x.kw * x.qty, 0);
+  const maxUnitKw = kws.reduce((m, x) => Math.max(m, x.kw), 0);
+  const want = invQty >= 2 ? "combiner_panels" : "ac_panel";
+  const cands = ok.filter((x) => x.category === want);
+  if (!cands.length || !(totalKw > 0)) return { item: undefined as EqItem | undefined, missing: false, reqMainA: 0, reqBranchA: 0, want };
+  const reqMainA = acBreakerAmps(totalKw * 1000, three, f);
+  const reqBranchA = acBreakerAmps(maxUnitKw * 1000, three, f);
+  const rated = cands.map((item) => ({ item, ...acPanelSpecsInfo(item) }));
+  if (want === "ac_panel") {
+    const phaseOk = rated.filter((c) => three ? !c.is1P : !c.is3P);
+    const pool = phaseOk.length ? phaseOk : rated;
+    if (pool.some((c) => c.amps > 0)) {
+      const valid = pool.filter((c) => c.amps >= reqMainA - 1e-9);
+      if (!valid.length) return { item: undefined, missing: true, reqMainA, reqBranchA, want };
+      valid.sort((a, b) => Number(b.kwTag === maxUnitKw) - Number(a.kwTag === maxUnitKw) || a.amps - b.amps || Number(a.item.price ?? 0) - Number(b.item.price ?? 0));
+      return { item: valid[0]!.item, missing: false, reqMainA, reqBranchA, want };
+    }
+    pool.sort((a, b) => Number(b.kwTag === maxUnitKw) - Number(a.kwTag === maxUnitKw) || Number(a.item.price ?? 0) - Number(b.item.price ?? 0));
+    return { item: pool[0]?.item, missing: false, reqMainA, reqBranchA, want };
+  }
+  if (rated.some((c) => c.mainA > 0 || c.branchA > 0)) {
+    const valid = rated.filter((c) => (!c.branches || c.branches >= invQty) && c.mainA >= reqMainA - 1e-9 && (!c.branchA || c.branchA >= reqBranchA - 1e-9));
+    if (!valid.length) return { item: undefined, missing: true, reqMainA, reqBranchA, want };
+    valid.sort((a, b) => Number(b.kwTag === maxUnitKw && b.branches === invQty) - Number(a.kwTag === maxUnitKw && a.branches === invQty)
+      || Number(b.branches === invQty) - Number(a.branches === invQty)
+      || Number(b.kwTag === maxUnitKw) - Number(a.kwTag === maxUnitKw)
+      || a.mainA - b.mainA || Number(a.item.price ?? 0) - Number(b.item.price ?? 0));
+    return { item: valid[0]!.item, missing: false, reqMainA, reqBranchA, want };
+  }
+  rated.sort((a, b) => Number(b.kwTag === maxUnitKw) - Number(a.kwTag === maxUnitKw) || Number(a.item.price ?? 0) - Number(b.item.price ?? 0));
+  return { item: rated[0]?.item, missing: false, reqMainA, reqBranchA, want };
+}
+export function acPanelWarning(lines: { key: string; name?: string; qty: number }[], items: EqItem[], f: Formulas = F): string | null {
+  const ok = items.filter((i) => i.active !== false && (i.kind ?? "item") === "item");
+  const byKey = (k: string) => items.find((i) => i.key === k);
+  const invLines = lines.filter((l) => l.qty > 0 && byKey(l.key)?.category === "inverters");
+  if (!invLines.length) return null;
+  const hv = invLines.some((l) => /_HV\b|جهد عالي|\bHV\b/i.test(`${l.key} ${l.name ?? ""} ${byKey(l.key)?.name ?? ""}`));
+  if (!hv) return null;
+  const pick = pickAcPanel(ok, invLines, true, f);
+  if (!(pick.reqMainA > 0)) return null;
+  const reqStd = standardBreaker(pick.reqMainA);
+  const acLine = lines.find((l) => l.qty > 0 && (byKey(l.key)?.category === "ac_panel" || byKey(l.key)?.category === "combiner_panels"));
+  if (!acLine) return pick.missing ? `تحذير: لا توجد لوحة حماية AC مناسبة في الكتالوج (المطلوب قاطع ≥ ${reqStd}A)` : null;
+  const item = byKey(acLine.key);
+  if (!item) return null;
+  const info = acPanelSpecsInfo(item);
+  const actual = item.category === "combiner_panels" ? info.mainA : info.amps;
+  if (actual > 0 && actual < pick.reqMainA - 1e-9) return `تحذير: قاطع لوحة AC الحالي (${actual}A) أصغر من المطلوب (${reqStd}A)`;
+  return null;
+}
 
 // ===== Equation-driven items (ported 1:1 to the bot as ACTES_EQUATIONS) =====
 // Rewrites a system's DC boxes, AC panel, cable and MC4 lines from the equations,
@@ -164,7 +289,10 @@ export function applyEquations<L extends EqLine>(lines: L[], items: EqItem[], ke
   const strings = plan.strings;
   // HV batteries → BCU / EBC / DC protection from the equation (items from the catalog only).
   const hvBat = lines.reduce((s, l, i) => s + (cat[i]?.category === "batteries" && /HV|هاي فولتج/i.test(`${l.key} ${cat[i]?.name}`) ? l.qty : 0), 0);
-  const acc = hv && hvBat ? hvAccessories(hvBat, f) : null;
+  const invIdx = cat.findIndex((c) => c?.category === "inverters");
+  const invItem = invIdx >= 0 ? cat[invIdx] : undefined;
+  const invRange = hv ? inverterBatVoltageRange(invItem?.key ?? lines[invIdx]?.key, invItem ? specsOfItem(invItem) : lines[invIdx]?.specs) : null;
+  const acc = hv && hvBat ? hvAccessories(hvBat, f, invRange) : null;
   const ACC: [RegExp, keyof NonNullable<typeof acc>][] = [[/ebc/i, "ebc"], [/^ctrl_hithium/i, "bcu"], [/protect/i, "bdc"]];
   if (acc) {
     const seen = new Set<string>();
@@ -181,7 +309,8 @@ export function applyEquations<L extends EqLine>(lines: L[], items: EqItem[], ke
     };
     for (const [re, w] of ACC) add(re, w);
   }
-  const eqOut = applyEquationsInner(lines, ok, keyOf, f, strings, invQty);
+  const invLines = lines.map((l, i) => (cat[i]?.category === "inverters" ? { key: cat[i]?.key ?? l.key, qty: l.qty } : null)).filter((x): x is { key: string; qty: number } => !!x);
+  const eqOut = applyEquationsInner(lines, ok, keyOf, f, strings, invQty, invLines, three !== false, hv);
   // Residential systems never take the inverter→panel AC cable.
   return type === "res" ? eqOut.filter((l) => !/^AC_CABLE_/.test(l.key)) : withAcCables(eqOut, ok, keyOf, f.acCablePerInv, f);
 }
@@ -215,7 +344,7 @@ function withAcCables<L extends EqLine>(lines: L[], ok: EqItem[], keyOf: (l: L) 
   }
   return out;
 }
-function applyEquationsInner<L extends EqLine>(lines: L[], ok: EqItem[], keyOf: (l: L) => string | null, f: Formulas, strings: number, invQty: number): L[] {
+function applyEquationsInner<L extends EqLine>(lines: L[], ok: EqItem[], keyOf: (l: L) => string | null, f: Formulas, strings: number, invQty: number, invLines: { key: string; qty: number }[], three: boolean, hv: boolean): L[] {
   const find = (k: string) => ok.find((i) => i.key === k);
   const cat = lines.map((l) => find(l.key) ?? (keyOf(l) ? find(keyOf(l)!) : undefined));
   const as = (l: L, r: EqItem, qty: number): L => ({ ...l, key: r.key, name: r.name, unit: r.unit, price: Number(r.price ?? 0), qty, specs: specsOfItem(r).length ? specsOfItem(r) : l.specs });
@@ -234,6 +363,9 @@ function applyEquationsInner<L extends EqLine>(lines: L[], ok: EqItem[], keyOf: 
     if (/mc4/i.test(r.key)) return void out.push({ ...l, qty: strings * f.mc4PerString });
     if (r.category === "cables") return void out.push({ ...l, qty: strings * f.dcCablePerString });
     if (r.category === "ac_panel" || r.category === "combiner_panels") {
+      const acPick = pickAcPanel(ok, invLines, three, f);
+      if (acPick.item) return void out.push(as(l, acPick.item, 1));
+      if (acPick.missing && hv) return; // never emit an undersized HV AC panel
       const want = invQty >= 2 ? "combiner_panels" : "ac_panel";
       if (r.category === want) return void out.push({ ...l, qty: 1 });
       const tag = (r.name.match(/(\d+)\s*kw/i) ?? [])[1];

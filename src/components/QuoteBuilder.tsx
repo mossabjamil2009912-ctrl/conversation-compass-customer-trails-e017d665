@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { applyAutoRules, type CatItem } from "@/lib/auto-rules";
-import { applyEquations, type EqItem } from "@/lib/formulas";
+import { acPanelWarning, applyEquations, type EqItem } from "@/lib/formulas";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Search, FilePlus2, Save, Minus, Plus, Trash2, Check, Zap, Battery, Sun, Box, ShieldCheck, Server, Home, Cpu, Cable, Wrench, Printer, History, Share2, X, Download } from "lucide-react";
@@ -1160,6 +1160,7 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
         </div>
         {!userMode && F.mode === "eq" && chosen.length > 0 && <button type="button" onClick={() => setShowEqD(true)} className="rounded-md border border-primary/50 py-1 text-xs font-bold text-primary hover:bg-primary/10">التفاصيل — كيف حُسب كل صنف</button>}
         {showEqD && <EquationDetails lines={chosen} items={items as EqItem[]} need={reportDaily} nightPct={effectiveNightPct} loadKw={Number(loadKw) > 0 ? Number(loadKw) : null} onClose={() => setShowEqD(false)} />}
+        {(() => { const w = acPanelWarning(chosen, items as EqItem[], F); return w ? <p className="rounded-md border border-destructive/40 bg-destructive/10 px-2 py-1 text-center text-xs font-semibold text-destructive">{w}</p> : null; })()}
         {msg && <p className="text-center text-xs font-semibold text-primary">{msg}</p>}
         <div className="grid grid-cols-2 gap-1.5">
           <button onClick={() => generate()} disabled={busy} className="flex items-center justify-center gap-1 rounded-md bg-primary py-1.5 text-xs font-bold text-primary-foreground shadow transition hover:opacity-90 disabled:opacity-50"><Printer className="h-3.5 w-3.5" />{busy && !share ? "جارٍ الإنشاء..." : "إنشاء عرض السعر"}</button>

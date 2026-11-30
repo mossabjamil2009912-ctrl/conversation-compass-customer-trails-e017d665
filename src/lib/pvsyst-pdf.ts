@@ -8,6 +8,7 @@ import { LOGO_B64 } from "@/lib/report-assets/logo";
 import { shapeArabic } from "@/lib/arabic-shape";
 import type { ReportItems } from "@/lib/report-items";
 import { batteryElectrical } from "@/lib/sld-data";
+import { inverterBatVoltageRange } from "@/lib/formulas";
 import { SITE, MONTHS, LOSSES, PANEL_W, SENSITIVE_W, simulate, kwpText, aspectsOf, SANAA_SITE, type SystemSpec, type Sim, type SiteData } from "@/lib/pvsyst-calc";
 import { PVSYST_LOGO_B64 } from "@/lib/report-assets/pvsyst-logo";
 
@@ -67,6 +68,14 @@ function bars(c: Ctx, p: PDFPage, x: number, y: number, w: number, h: number, se
 export async function buildReport(name: string, spec: SystemSpec, site: SiteData = SANAA_SITE, when = new Date(), items: ReportItems = {}): Promise<Uint8Array> {
   const hv = /_HV$/.test(items.inverter?.key ?? "") || /_HV$/.test(items.battery?.key ?? "");
   const batElec = items.battery ? batteryElectrical(items, hv) : null;
+  const invBatRange = hv ? inverterBatVoltageRange(items.inverter?.key, items.inverter?.specs) : null;
+  const batVWarn = hv && invBatRange && batElec?.bankV
+    ? (batElec.bankV < invBatRange.min - 1e-9
+      ? `WARNING: Battery bank ${batElec.bankV} V < inverter min ${invBatRange.min} V`
+      : (batElec.bankVMax ?? batElec.bankV) > invBatRange.max + 1e-9
+        ? `WARNING: Battery bank ${batElec.bankVMax ?? batElec.bankV} V > inverter max ${invBatRange.max} V`
+        : null)
+    : null;
   const realBatV = batElec?.bankV
     ? (batElec.bankVMax && batElec.bankVMax !== batElec.bankV && batElec.nominal && batElec.count && batElec.racks
       ? Math.round(batElec.nominal * (batElec.count / batElec.racks) * 10) / 10
@@ -140,6 +149,7 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
     txt(p, "PV Array", M + 8, y - 62, c.b, 7); rows(c, p, M + 8, y - 72, [["Nb. of modules", `${spec.panels} units`], ["Pnom total", `${kwpText(s.kwp)} kWp`]], 110);
     txt(p, "Inverters", M + 175, y - 62, c.b, 7); rows(c, p, M + 175, y - 72, [["Nb. of units", `${spec.invCount} units`], ["Total power", `${s.acKw} kWac`], ["Pnom ratio", fmt(s.pnomRatio, 2)]], 110);
     txt(p, "Battery pack", M + 350, y - 62, c.b, 7); rows(c, p, M + 350, y - 72, [["Storage strategy", "Self-consumption"], ["Voltage", batVLabel], ["Capacity", batAhLabel], ["Energy", `${s.battery.kwh} kWh`]], 150);
+    if (batVWarn) txt(p, batVWarn, M + 350, y - 116, c.b, 6.2, MAROON);
     y -= 145; box(c, p, "Results summary", y, 50);
     rows(c, p, M + 8, y - 18, [["Produced Energy", `${fmt(s.produced)} kWh/year`], ["Used Energy", `${fmt(s.used)} kWh/year`]], 140);
     rows(c, p, M + 190, y - 18, [["Specific production", `${fmt(s.specific)} kWh/kWp/year`]], 140);
@@ -177,6 +187,7 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
     rows(c, p, M + 270, y - 26, [["Manufacturer", invBrand], ["Model", invName], ["Unit Nom. Power", `${spec.kw} kWac`], ["Number of inverters", `${spec.invCount} units`], ["Total power", `${s.acKw} kWac`], ["Pnom ratio (DC:AC)", fmt(s.pnomRatio, 2)]], 230);
     txt(p, "Battery", M + 8, y - 110, c.b, 7);
     rows(c, p, M + 8, y - 120, [["Manufacturer", batBrand], ["Model", batModel], ["Storage", "Self-consumption"], ["Voltage", batVLabel], ["Nominal Capacity (C10)", batAhLabel], ["Nominal energy", `${s.battery.kwh} kWh`], ["Operating SOC limits", "98.0 / 10.0 %"]], 200);
+    if (batVWarn) txt(p, batVWarn, M + 8, y - 186, c.b, 6.5, MAROON);
     txt(p, "Array losses", M + 270, y - 110, c.b, 7);
     rows(c, p, M + 270, y - 120, [["Array soiling loss fraction", "3.0 %"], ["LID loss fraction", "2.00 %"], ["Module quality loss", "-0.75 %"], ["Module mismatch loss", "2.00 % at MPP"], ["Unavailability (time fraction)", "2.0 %"]], 230);
   }

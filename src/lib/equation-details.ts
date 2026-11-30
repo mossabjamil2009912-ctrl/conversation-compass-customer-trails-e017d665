@@ -1,6 +1,6 @@
 // Explains, with the live values from the "المعادلات" screen, how each equation-driven line was computed.
 // Uses the same functions as applyEquations / sizing, so the shown numbers always match the quote.
-import { F, maxPerString, quoteStringLayout, dcBoxes, acBreakerAmps, hvAccessories, type Formulas, type EqItem, type Phase } from "@/lib/formulas";
+import { F, HV_BAT_MODULE_V, acPanelSpecsInfo, acPanelWarning, hvRackSeries, inverterBatVoltageRange, maxPerString, quoteStringLayout, dcBoxes, acBreakerAmps, hvAccessories, standardBreaker, type Formulas, type EqItem, type Phase } from "@/lib/formulas";
 import { layoutText } from "./string-layout";
 import { kwpOf, pvUnits, proposedPanels, rawPanels } from "@/lib/sizing";
 
@@ -17,6 +17,9 @@ export function explainEquations(lines: DetailLine[], items: EqItem[], opts: { n
   const invText = invLines.map((l) => `${l.name} ${l.key}`).join(" ");
   const hv = /جهد عالي|_HV\b|\bHV\b/i.test(invText);
   const three: Phase = hv ? "hv" : /ثري|3\s*فاز|three|LP3|_3P/i.test(invText);
+  const invItem = invLines[0] ? byKey(invLines[0].key) : undefined;
+  const invSpecs = Array.isArray(invItem?.specs) ? (invItem.specs as unknown[]).map(String) : undefined;
+  const invRange = hv && invLines[0] ? inverterBatVoltageRange(invLines[0].key, invSpecs) : null;
   const rows: DetailRow[] = [];
   const need = opts.need ?? null;
 
@@ -69,14 +72,32 @@ export function explainEquations(lines: DetailLine[], items: EqItem[], opts: { n
           steps.push(`العدد حسب السعة = تقريب(${n(night)} ÷ ${n(kwh)}) = ${Math.round(night / kwh)}`, `سماحية فرق سعة الكبائن = ±${f.cabTol} kWh`);
         } else if (pylon) {
           const m1d = /BAT_PYLON_M1D_/.test(key), reef = /BAT_PYLON_REEFMAGIC_/.test(key);
-          const min = m1d ? f.m1dMinBat : reef ? f.reefMinBat : /BAT_PYLON_M1_/.test(key) ? f.m1MinBat : f.m5MinBat;
-          steps.push(`العدد حسب السعة = ⌈${n(night)} ÷ ${n(kwh)}⌉ = ${Math.ceil(night / kwh - 1e-9)}`, `الحد الأدنى لهذا النوع = ${min} بطارية`);
-          if (m1d || reef) { const max = m1d ? f.m1dMaxBat : f.reefMaxBat; steps.push(`عدد الكنترولات = ⌈${line.qty} ÷ ${max}⌉ = ${Math.ceil(line.qty / max)} (كنترول لكل ${max} بطارية)`); }
+          const hwMin = m1d ? f.m1dMinBat : reef ? f.reefMinBat : /BAT_PYLON_M1_/.test(key) ? f.m1MinBat : f.m5MinBat;
+          const hwMax = m1d ? f.m1dMaxBat : reef ? f.reefMaxBat : /BAT_PYLON_M1_/.test(key) ? f.m1MaxBat : f.m5MaxBat;
+          const mod = HV_BAT_MODULE_V[key];
+          const lim = invRange && mod ? hvRackSeries(invRange, mod.nom, mod.max, hwMin, hwMax) : { min: hwMin, max: hwMax };
+          const byCap = Math.ceil(night / kwh - 1e-9);
+          steps.push(`العدد حسب السعة = ⌈${n(night)} ÷ ${n(kwh)}⌉ = ${byCap}`);
+          if (invRange && mod) {
+            steps.push(`مدى جهد بطارية الإنفرتر = ${invRange.min}–${invRange.max} V (الوحدة ${mod.nom}V / أقصى ${mod.max}V) → لكل راك ${lim.min}–${lim.max} بطارية`);
+            if (byCap < lim.min) steps.push(`رُفع العدد من ${byCap} إلى ${lim.min} ليبقى جهد البنك داخل مدى الإنفرتر`);
+          } else {
+            steps.push(`الحد الأدنى لهذا النوع = ${hwMin} بطارية`);
+          }
+          if (m1d || reef) steps.push(`عدد الكنترولات = ⌈${line.qty} ÷ ${lim.max}⌉ = ${Math.ceil(line.qty / lim.max)} (كنترول لكل ${lim.max} بطارية)`);
         } else if (hithium) {
           // Brand swaps preserve the conservative shared sizing count; report the actual Fidus energy separately.
           const designKwh = key === "BAT_FIDUS_16K" ? f.batKwh : kwh;
           const c = Math.max(1, Math.ceil(night / (designKwh * f.dod) - 1e-9));
-          steps.push(`عدد البطاريات = ⌈استهلاك الليل ÷ (سعة البطارية × DoD)⌉ = ⌈${n(night)} ÷ (${n(designKwh)} × ${f.dod})⌉ = ${c}`, ...(hv ? [`الحد الأدنى لبطاريات HV = ${f.hvMinBat}`] : []));
+          const mod = HV_BAT_MODULE_V["BAT_HITHIUM_16K_HV"]!;
+          const lim = hv && invRange ? hvRackSeries(invRange, mod.nom, mod.max, f.hvMinBat, f.hvBatPerBcu) : { min: f.hvMinBat, max: f.hvBatPerBcu };
+          steps.push(`عدد البطاريات = ⌈استهلاك الليل ÷ (سعة البطارية × DoD)⌉ = ⌈${n(night)} ÷ (${n(designKwh)} × ${f.dod})⌉ = ${c}`);
+          if (hv && invRange) {
+            steps.push(`مدى جهد بطارية الإنفرتر = ${invRange.min}–${invRange.max} V (الوحدة ${mod.nom}V / أقصى ${mod.max}V) → لكل راك ${lim.min}–${lim.max} بطارية`);
+            if (c < lim.min) steps.push(`رُفع العدد من ${c} إلى ${lim.min} ليبقى جهد البنك ≥ ${invRange.min}V`);
+          } else if (hv) {
+            steps.push(`الحد الأدنى لبطاريات HV = ${f.hvMinBat}`);
+          }
         }
       }
       steps.push(`إجمالي سعة التخزين = العدد × سعة ${cabinet ? "الكبينة" : "البطارية"} = ${line.qty} × ${n(kwh)} = ${n(line.qty * kwh)} kWh`);
@@ -125,21 +146,36 @@ export function explainEquations(lines: DetailLine[], items: EqItem[], opts: { n
       }
       rows.push({ title: invQty >= 2 ? "القاطع الرئيسي للوحة التجميع" : "قاطع لوحة AC", item: l.name, steps: [
         "عدد القواطع = 1",
-        ...(kw ? [`إجمالي قدرة الإنفرترات = ${invLines.map((inv) => `${Number((inv.key.match(/_(\d+)K_/) ?? [])[1] ?? 0)} × ${inv.qty}`).join(" + ")} = ${kw} kW`, `أمبير القاطع = مجموع قدرة الإنفرترات بالواط ÷ ${divisor} × ${f.acSafety}`, `= ${kw * 1000} ÷ ${divisor} × ${f.acSafety} = ${n(amps, 1)} A`] : ["قدرة الإنفرترات غير متاحة لحساب الأمبير"]),
-      ], result: kw ? `1 × ${n(amps, 1)} A` : "1 قاطع", ...(kw ? { breaker: { kind: "main" as const, qty: 1, amps } } : {}) });
+        ...(kw ? [
+          `إجمالي قدرة الإنفرترات = ${invLines.map((inv) => `${Number((inv.key.match(/_(\d+)K_/) ?? [])[1] ?? 0)} × ${inv.qty}`).join(" + ")} = ${kw} kW`,
+          `أمبير القاطع = مجموع قدرة الإنفرترات بالواط ÷ ${divisor} × ${f.acSafety}`,
+          `= ${kw * 1000} ÷ ${divisor} × ${f.acSafety} = ${n(amps, 1)} A ← أقرب قاطع قياسي ≥ ${standardBreaker(amps)} A`,
+          ...(() => {
+            const info = acPanelSpecsInfo(r);
+            const actual = r.category === "combiner_panels" ? info.mainA : info.amps;
+            return actual > 0 && actual < amps - 1e-9 ? [`تحذير: قاطع اللوحة المختارة (${actual}A) أصغر من المطلوب (${standardBreaker(amps)}A)`] : [];
+          })(),
+        ] : ["قدرة الإنفرترات غير متاحة لحساب الأمبير"]),
+      ], result: kw ? `1 × ${standardBreaker(amps)} A (${n(amps, 1)} A)` : "1 قاطع", ...(kw ? { breaker: { kind: "main" as const, qty: 1, amps } } : {}) });
     }
   });
+  const acWarn = acPanelWarning(lines, items, f);
+  if (acWarn && !lines.some((_, i) => cat[i]?.category === "ac_panel" || cat[i]?.category === "combiner_panels")) {
+    rows.push({ title: "لوحة حماية AC", steps: [acWarn], result: "غير متوفرة بالكتالوج" });
+  }
 
   if (hv) {
     const bat = lines.reduce((s, l, i) => s + (cat[i]?.category === "batteries" && /HV|هاي فولتج/i.test(`${l.key} ${cat[i]?.name}`) ? l.qty : 0), 0);
     if (bat) {
-      const a = hvAccessories(bat, f);
+      const a = hvAccessories(bat, f, invRange);
+      const mod = HV_BAT_MODULE_V["BAT_HITHIUM_16K_HV"]!;
+      const lim = invRange ? hvRackSeries(invRange, mod.nom, mod.max, f.hvMinBat, f.hvBatPerBcu) : { min: f.hvMinBat, max: f.hvBatPerBcu };
       rows.push(
         { title: "الكنترول الرئيسي للبطاريات (BCU)", steps: [
           "وحدة التحكم والربط الرئيسية لمجموعة بطاريات الجهد العالي HV",
-          `عدد البطاريات = max(${f.hvMinBat}، ${bat}) = ${a.bat}`,
-          `أقصى بطاريات لكل كنترول رئيسي = ${f.hvBatPerBcu} بطارية`,
-          `عدد الكنترولات الرئيسية = ⌈${a.bat} ÷ ${f.hvBatPerBcu}⌉ = ${a.bcu}`,
+          `عدد البطاريات = max(${lim.min}، ${bat}) = ${a.bat}`,
+          `عدد البطاريات لكل راك مسموح = ${lim.min}–${lim.max} بطارية`,
+          `عدد الكنترولات الرئيسية (الراكات) = ⌈${a.bat} ÷ ${lim.max}⌉ = ${a.bcu}`,
         ], result: `${a.bcu} كنترول` },
         { title: "كنترول الربط الإضافي للبطاريات (EBC)", steps: [
           `وحدة ربط تُضاف لكل كنترول رئيسي يربط أكثر من ${f.ebcOver} بطاريات في المجموعة الواحدة`,

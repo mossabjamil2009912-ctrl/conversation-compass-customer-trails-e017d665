@@ -15,17 +15,17 @@ const hex = (h: string) => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.sli
 export type SldTheme = "dark" | "light";
 export type SldOrientation = "landscape" | "portrait";
 export type SldOptions = { theme?: SldTheme; orientation?: SldOrientation };
-type Palette = { bg: RGB; boxBg: RGB; head: RGB; dc: RGB; ac: RGB; com: RGB; earth: RGB; text: RGB; headText: RGB; muted: RGB; logoBg: RGB };
+type Palette = { bg: RGB; boxBg: RGB; head: RGB; dc: RGB; ac: RGB; com: RGB; earth: RGB; text: RGB; headText: RGB; muted: RGB; logoBg: RGB; warn: RGB };
 const PALETTES: Record<SldTheme, Palette> = {
   dark: {
     bg: hex("#0B2545"), boxBg: hex("#0E2B50"), head: hex("#1B3A66"),
     dc: hex("#F08A80"), ac: hex("#7FA8F5"), com: hex("#C79BF2"), earth: hex("#7EE07E"),
-    text: hex("#FFFFFF"), headText: hex("#FFFFFF"), muted: hex("#B9C6DA"), logoBg: hex("#FFFFFF"),
+    text: hex("#FFFFFF"), headText: hex("#FFFFFF"), muted: hex("#B9C6DA"), logoBg: hex("#FFFFFF"), warn: hex("#FF5252"),
   },
   light: {
     bg: hex("#FFFFFF"), boxBg: hex("#F8FAFC"), head: hex("#E2E8F0"),
     dc: hex("#C62828"), ac: hex("#1565C0"), com: hex("#6A1B9A"), earth: hex("#2E7D32"),
-    text: hex("#0F172A"), headText: hex("#0F172A"), muted: hex("#475569"), logoBg: hex("#FFFFFF"),
+    text: hex("#0F172A"), headText: hex("#0F172A"), muted: hex("#475569"), logoBg: hex("#FFFFFF"), warn: hex("#D32F2F"),
   },
 };
 const b64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
@@ -75,6 +75,11 @@ export async function buildSld(name: string, spec: SystemSpec, when = new Date()
   t(c, `Single Line Diagram — ${when.toLocaleDateString("en-GB")}`, 900, 28, 8, pal.muted);
   t(c, `PV Array · ${kwpText(d.kwp)} kWp · ${spec.panels} Mod`, 28, 28, 10, pal.dc, true);
   t(c, "Used / Limit   ·   ~ Calculated, not measured   ·   — Unspecified", 28, 44, 7, pal.muted);
+  if (q.warnings.length) {
+    const warnText = `WARNING: ${q.warnings.join("   |   ")}`;
+    p.drawRectangle({ x: 28, y: Y(66), width: Math.min(840, c.b.widthOfTextAtSize(warnText, 7.5) + 16), height: 15, color: pal.boxBg, borderColor: pal.warn, borderWidth: 1.2 });
+    t(c, warnText, 36, 61, 7.5, pal.warn, true);
+  }
   // Actual string lengths and tracker connections (an overview when more than six strings).
   const shown = Math.min(6, plan.strings);
   for (let i = 0; i < shown; i++) {

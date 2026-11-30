@@ -1,5 +1,5 @@
 // Quote-derived SLD values; calculated design currents are not live measurements.
-import { F, electricalLayout, type Formulas } from "@/lib/formulas";
+import { F, electricalLayout, inverterBatVoltageRange, type Formulas } from "@/lib/formulas";
 import { design, cable } from "@/lib/sld-calc";
 import type { SystemSpec } from "@/lib/pvsyst-calc";
 import type { ReportItems, QuoteLine } from "@/lib/report-items";
@@ -85,6 +85,7 @@ export function sldData(spec: SystemSpec, items: ReportItems, f: Formulas = F) {
   })).flat() : [];
   const maxPv = f.pvMax[key] ? f.pvMax[key] * spec.invCount : undefined;
   const invSpecs = items.inverter?.specs ?? [];
+  const invBatRange = hv ? inverterBatVoltageRange(key, invSpecs) : null;
   const battery = batteryElectrical(items, hv);
   const batV = battery.bankV;
   const batCurrent = batV ? spec.kw * spec.invCount * 1000 / batV : undefined;
@@ -115,6 +116,7 @@ export function sldData(spec: SystemSpec, items: ReportItems, f: Formulas = F) {
   const batteryRows = [items.battery?.model ?? "—", `${d.batCount} x ${compact(d.batModule)} = ${compact(spec.batKwh)} kWh`,
     ...(hv && battery.racks && battery.perRack ? [`Racks: ${battery.racks} x ${battery.perRack[0] === battery.perRack[1] ? battery.perRack[0] : `(${battery.perRack[0]} / ${battery.perRack[1]})`}`] : []),
     hv ? `Vbat / Vrack: ${value(battery.nominal)} / ${battery.bankVMax && batV && battery.bankVMax !== batV ? `${compact(battery.bankVMax)}–${compact(batV)}` : value(batV)} V` : `Vbat: ${value(battery.nominal)} V`,
+    ...(hv && invBatRange ? [`Vinv range: ${invBatRange.min}–${invBatRange.max} V`] : []),
     `DoD: ${value(battery.dod)}%`,
     ...(battery.rate ? [`C-rate: ${compact(battery.rate)}C`] : []),
     `Ichg / Idis: ${value(battery.chargeA)} / ${value(battery.dischargeA)} A${(battery.parallel ?? 0) > 1 && battery.chargeA ? ` (Total: ${compact(battery.chargeA * battery.parallel!)} / ${compact((battery.dischargeA ?? battery.chargeA) * battery.parallel!)} A)` : ""}`,
@@ -136,7 +138,18 @@ export function sldData(spec: SystemSpec, items: ReportItems, f: Formulas = F) {
   const mainA = amps(main);
   const outMax = [...outA, ...mainA];
   const epsRows = acOut.length || combiners.length ? [`Iac~: ${compare(acI, outMax.length ? Math.max(...outMax) : undefined, "A")}`, ...acOut.map((s) => `Out: ${brk(s)}`), ...sub, ...main.map((s) => `Main: ${brk(s)}`)] : [];
-  return { d, plan, tracks, panelImp, panelVoc, panelVmp, limits, maxPv, acI, batV, batCurrent, inverterRows, batteryRows, dcRows, acRows, epsRows, dc, ac, combiners, spdDc, spdAc, rcds, dcCapacity,
+  const minAcBreaker = acI * f.acSafety;
+  const warnings: string[] = [];
+  if (hv && invBatRange && batV) {
+    if (batV < invBatRange.min - 1e-9) warnings.push(`BAT V LOW: ${compact(batV)}V < ${invBatRange.min}V min`);
+    const vHigh = battery.bankVMax ?? batV;
+    if (vHigh > invBatRange.max + 1e-9) warnings.push(`BAT V HIGH: ${compact(vHigh)}V > ${invBatRange.max}V max`);
+  }
+  const acBoardMax = inA.length ? Math.max(...inA) : acRatingA.length ? Math.max(...acRatingA) : 0;
+  if (ac.length && acBoardMax > 0 && acBoardMax < minAcBreaker - 1e-9) warnings.push(`AC BREAKER LOW: ${acBoardMax}A < ${compact(minAcBreaker)}A req`);
+  const combMainMax = mainA.length ? Math.max(...mainA) : 0;
+  if (combiners.length && combMainMax > 0 && combMainMax < minAcBreaker - 1e-9) warnings.push(`MAIN BREAKER LOW: ${combMainMax}A < ${compact(minAcBreaker)}A req`);
+  return { d, plan, tracks, panelImp, panelVoc, panelVmp, limits, maxPv, acI, minAcBreaker, invBatRange, warnings, batV, batCurrent, inverterRows, batteryRows, dcRows, acRows, epsRows, dc, ac, combiners, spdDc, spdAc, rcds, dcCapacity,
     inverterTitle: `${items.inverter?.brand || "PV"} Inverter (${spec.three ? "3PH" : "1PH"})`, batteryTitle: `BAT-${items.battery ? items.battery.brand || "—" : "None"}`,
     cables: sldCables(equipment, panelImp, acI, spec.three),
     grounded: equipment.some((l) => l.category === "grounding"), lightning: equipment.some((l) => l.category === "lightning"),

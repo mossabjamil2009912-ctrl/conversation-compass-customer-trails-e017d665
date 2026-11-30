@@ -1,7 +1,7 @@
 // Full equation sizing for 8–20 kW (Low Voltage) and 30/50/80/125 kW (High Voltage) systems.
 // Panels, inverter count and batteries come only from the equations + CRM catalog (no fixed presets).
 import { lvBatSizes } from "@/lib/lv-battery";
-import { F, electricalLayout, maxPerString, type Formulas, type EqItem } from "@/lib/formulas";
+import { F, HV_BAT_MODULE_V, electricalLayout, hvRackPlan, hvRackSeries, inverterBatVoltageRange, maxPerString, type Formulas, type EqItem, type VoltageRange } from "@/lib/formulas";
 
 export type InvSpec = { key: string; name: string; kw: number; hv: boolean; three: boolean; price: number };
 export type InvPick = InvSpec & { units: number; cost: number };
@@ -125,9 +125,13 @@ export function panelsFor(need: number, inv: InvPick, f: Formulas = F) {
   return feasible;
 }
 // Batteries: night kWh = daily × night% ; count = ⌈night ÷ (battery kWh × DoD)⌉ (HV at least hvMinBat).
-export function batteriesFor(need: number, nightPct: number, hv: boolean, f: Formulas = F) {
+export function batteriesFor(need: number, nightPct: number, hv: boolean, f: Formulas = F, invRange?: VoltageRange | null) {
   const n = Math.max(1, Math.ceil(((need * nightPct) / 100) / (f.dod * f.batKwh) - 1e-9));
-  return hv ? Math.max(f.hvMinBat, n) : n;
+  if (!hv) return n;
+  if (!invRange) return Math.max(f.hvMinBat, n);
+  const mod = HV_BAT_MODULE_V["BAT_HITHIUM_16K_HV"]!;
+  const { min, max } = hvRackSeries(invRange, mod.nom, mod.max, f.hvMinBat, f.hvBatPerBcu);
+  return hvRackPlan(n, min, max).bat;
 }
 export const LV_BAT = "BAT_HITHIUM_16K_LV", LV_BAT_5 = "BAT_UF5000", HV_BAT = "BAT_HITHIUM_16K_HV", PANEL = "PV_SUNTECH_720";
 
@@ -137,7 +141,12 @@ export function buildSystem(template: [string, number][], items: EqItem[], need:
   const cat = (k: string) => items.find((i) => i.key === k)?.category;
   const { panels } = panelsFor(need, inv, f);
   const rest = template.filter(([k]) => !["inverters", "panels", "batteries", "battery_controls"].includes(cat(k) ?? ""));
-  if (inv.hv) return [[PANEL, panels], [inv.key, inv.units], [HV_BAT, batteriesFor(need, nightPct, true, f)], ...rest];
+  if (inv.hv) {
+    const invItem = items.find((i) => i.key === inv.key);
+    const invSpecs = Array.isArray(invItem?.specs) ? (invItem.specs as unknown[]).map(String) : undefined;
+    const invRange = inverterBatVoltageRange(inv.key, invSpecs);
+    return [[PANEL, panels], [inv.key, inv.units], [HV_BAT, batteriesFor(need, nightPct, true, f, invRange)], ...rest];
+  }
   // LV: 5.12 or 16 kWh by the size rule in lv-battery.ts (QuoteBuilder then offers the other allowed size).
   const lv = lvBatSizes((need * nightPct) / 100, f.dod);
   return [[PANEL, panels], [inv.key, inv.units], [lv.def === 16 ? LV_BAT : LV_BAT_5, lv.count[lv.def]], ...rest];
