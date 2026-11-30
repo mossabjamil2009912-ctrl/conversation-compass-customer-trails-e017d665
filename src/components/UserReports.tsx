@@ -31,7 +31,7 @@ const big = "rounded-xl border px-3 py-3 text-sm font-bold";
 const chip = (on: boolean) => `rounded-lg border px-2 py-2 text-xs font-bold ${on ? "border-primary bg-primary/10 text-primary" : "bg-card"}`;
 const save = (url: string, file: string) => { const a = document.createElement("a"); a.href = url; a.download = file; a.click(); };
 
-export function UserReports({ lines, total, dailyKwh, city, customer }: { lines: ReportLine[]; total: number; dailyKwh: number | null; city: string; customer: string }) {
+export function UserReports({ lines, total, dailyKwh, loads, city, customer }: { lines: ReportLine[]; total: number; dailyKwh: number | null; loads?: number[] | null | undefined; city: string; customer: string }) {
   const siteFn = useServerFn(getStudySite);
   const spec = specFromLines(lines);
   const items = itemsFromLines(lines);
@@ -53,7 +53,7 @@ export function UserReports({ lines, total, dailyKwh, city, customer }: { lines:
     const p = Number(digits(pitch)); if (!(p > 2.38 && p <= 30)) throw new Error("التباعد بين الصفوف يجب أن يكون بين 2.5 و 30 متر");
     const site = await siteFn({ data: { city: cty, tilt: t, dir } });
     const { buildReport } = await import("@/lib/pvsyst-pdf");
-    pdfView("دراسة PVsyst", await buildReport(who, { ...spec!, dailyKwh, pitch: p }, site, new Date(), items), `${who}_PVsyst.pdf`);
+    pdfView("دراسة PVsyst", await buildReport(who, { ...spec!, dailyKwh, loads: loads ?? null, pitch: p }, site, new Date(), items), `${who}_PVsyst.pdf`);
   });
   const sld = () => run(async () => {
     const { buildSld } = await import("@/lib/sld-pdf"); const { buildSldDxf } = await import("@/lib/sld-dxf");
@@ -65,7 +65,7 @@ export function UserReports({ lines, total, dailyKwh, city, customer }: { lines:
     const ry = Number(digits(repYear)); const rp = Number(digits(repPct));
     if (batteryCapex > 0 && (!(ry >= 0 && ry <= 25) || !(rp >= 0 && rp <= 200))) throw new Error("تحقق من سنة ونسبة استبدال البطاريات");
     const { feasibility } = await import("@/lib/feasibility-calc"); const { feasibilityHtml } = await import("@/lib/feasibility-report");
-    const sim = simulate({ ...spec!, dailyKwh }, SANAA_SITE);
+    const sim = simulate({ ...spec!, dailyKwh, loads: loads ?? null }, SANAA_SITE);
     const annualKwh = Math.round(dailyKwh ? Math.min(sim.produced, dailyKwh * 365) : sim.produced);
     const f = feasibility({ capex: total, annualKwh, dieselPrice: dp, batteryCapex, batteryReplaceYear: ry, batteryReplacePct: rp / 100 });
     setView({ title: "دراسة الجدوى الاقتصادية", html: feasibilityHtml(f, { company: company.trim(), city: CITY_AR[cty] ?? "صنعاء", reference: "ACTES-F-" + Date.now().toString().slice(-6), kwp: sim.kwp, invKw: spec!.kw * spec!.invCount, batKwh: spec!.batKwh, invName: itemLabel(items.inverter), batName: itemLabel(items.battery) }), file: `دراسة جدوى - ${company.trim()}` });

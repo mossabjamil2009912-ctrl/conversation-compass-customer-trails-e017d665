@@ -10,6 +10,8 @@ import { offlineQuery } from "@/lib/offline-cache";
 import { BOT_PRESETS } from "@/lib/bot-presets";
 import { F, applyFormulas, comKey } from "@/lib/formulas";
 import { EquationDetails } from "@/components/EquationDetails";
+import { HoursPicker } from "@/components/HoursPicker";
+import { dailyFromInput, hourlyProfile, nightPctFromHours, operatingHoursCount, type HourPeriod, type KwhUnit } from "@/lib/load-hours";
 import { inverterOptions, inverterOptionsForLoad, buildSystem, groupBySize, brandOf, BRAND_LABEL, type InvPick } from "@/lib/sizing";
 import { lvChoices, lvCatalogItem, lvBatOf, lvBatSizes, lvProtectionSwap, LV_BAT_LABELS, LV_SIZE_OF, type LvBatOpt } from "@/lib/lv-battery";
 import { applyStorage, hvCapacity, storageAvailable, STORAGE_LABELS, STORAGE_GROUPS, type StorageChoice, type StorageGroup } from "@/lib/storage";
@@ -191,9 +193,8 @@ export const optionsForResBill = (bill: number, price = DEFAULT_KWH_PRICE): Pres
 };
 export type ComMethod = "bill" | "kwh" | "diesel";
 // Commercial (com_1 bill / com_2 kWh per month / com_3 diesel litres ÷ 0.27) → kWh/month ÷ 26.
-export const optionsForCom = (m: ComMethod, v: number, price = DEFAULT_KWH_PRICE): Preset[] => {
-  const kwh = m === "bill" ? v / price : m === "kwh" ? v : v / 0.27;
-  const need = kwh / F.days;
+export const optionsForCom = (m: ComMethod, v: number, price = DEFAULT_KWH_PRICE, unit: KwhUnit = "month", hours = 0): Preset[] => {
+  const need = dailyNeed("com", m, v, price, unit, hours);
   // Live bot: a commercial need that fits the home range is treated exactly as residential.
   return need <= resMax() + E ? resOptions(need) : comOptions(need);
 };
@@ -223,10 +224,11 @@ export const batteryOf = (p: Preset) => Number((p.title.match(/\((\d+(?:\.\d+)?)
 export const BATTERY_USABLE = 0.85; // default; live value is F.dod
 // need = daily kWh. Night 70%: keep the system if its battery covers need×70%, else the next system with
 // more battery that covers it (largest if none). Day 70%: smaller battery only if it still covers need×30%.
-export const shiftDayNight = (rec: Preset, night: DayNight, need?: number): Preset => {
-  if (night === 50) return rec;
+export const shiftDayNight = (rec: Preset, night: DayNight, need?: number, nightPctOverride?: number): Preset => {
+  const pct = nightPctOverride ?? F.night[night];
+  if (nightPctOverride == null ? night === 50 : Math.abs(pct - 50) < 0.5) return rec;
   const fam = PRESETS.filter((p) => p.group === rec.group && (p.type ?? "res") === (rec.type ?? "res"));
-  const more = night === 70, b = batteryOf(rec);
+  const more = nightPctOverride == null ? night === 70 : pct > 50, b = batteryOf(rec);
   let cands: Preset[];
   if (rec.type !== "com") {
     const i = fam.indexOf(rec);
@@ -236,7 +238,7 @@ export const shiftDayNight = (rec: Preset, night: DayNight, need?: number): Pres
     cands = [...fam].sort((x, y) => dailyProduction(x) - dailyProduction(y)).filter((p) => dailyProduction(p) >= d - E && (more ? batteryOf(p) > b : batteryOf(p) < b));
   }
   if (need == null || !(need > 0)) return cands[0] ?? rec;
-  const nightNeed = need * F.night[night] / 100;
+  const nightNeed = need * pct / 100;
   const covers = (p: Preset) => batteryOf(p) * F.dod >= nightNeed - E;
   if (more) {
     if (covers(rec)) return rec;
@@ -246,14 +248,15 @@ export const shiftDayNight = (rec: Preset, night: DayNight, need?: number): Pres
   const down = cands.filter(covers).sort((x, y) => batteryOf(x) - batteryOf(y));
   return down[0] ?? rec;
 };
-export const tiersDayNight = (t: Tiers | null, night: DayNight, need?: number): Tiers | null => {
-  if (!t || night === 50) return t;
-  const r = shiftDayNight(t.rec, night, need);
+export const tiersDayNight = (t: Tiers | null, night: DayNight, need?: number, nightPctOverride?: number): Tiers | null => {
+  if (!t) return t;
+  if (nightPctOverride == null && night === 50) return t;
+  const r = shiftDayNight(t.rec, night, need, nightPctOverride);
   return r === t.rec ? t : tiersFrom([r]);
 };
 // Daily kWh need from the entered amount (same conversions as the bot).
-export const dailyNeed = (path: "res" | "com", m: ComMethod, v: number, price = DEFAULT_KWH_PRICE) =>
-  (path === "res" || m === "bill" ? v / price : m === "kwh" ? v : v / 0.27) / F.days;
+export const dailyNeed = (path: "res" | "com", m: ComMethod, v: number, price = DEFAULT_KWH_PRICE, unit: KwhUnit = "month", hours = 0) =>
+  path === "res" || m === "bill" ? v / price / F.days : m === "kwh" ? dailyFromInput(unit, v, hours, F.days) : v / 0.27 / F.days;
 export const tieredOptions = (path: "res" | "com", m: ComMethod, v: number, price = DEFAULT_KWH_PRICE) =>
   tiersFrom(path === "res" ? optionsForResBill(v, price) : optionsForCom(m, v, price));
 // Bot-style inverter choice for business systems: sizes that cover the need, then single/three phase.
@@ -443,8 +446,11 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
   const [daily, setDaily] = useState("");
   const [path, setPath] = useState<"res" | "com" | null>(null);
   const [comM, setComM] = useState<ComMethod | null>(null);
+  const [kwhUnit, setKwhUnit] = useState<KwhUnit>("month");
   const [tiers, setTiers] = useState<Tiers | null>(null);
   const [dn, setDn] = useState<DayNight>(50);
+  const [dnMode, setDnMode] = useState<"preset" | "hours">("preset");
+  const [periods, setPeriods] = useState<HourPeriod[]>([{ from: 8, to: 22 }]);
   // User mode follows the bot: value → day/night → result; the day/night button runs the quote.
   const [dnPicked, setDnPicked] = useState(false);
   const [go, setGo] = useState(0);
@@ -480,6 +486,11 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
   const { data: fData } = useQuery(offlineQuery({ queryKey: userMode ? ["user-quote", "formulas"] : ["formulas"], queryFn: () => getF({ data: { pw } }) }));
   if (fData?.formulas) applyFormulas(fData.formulas);
   const kwhPrice = kwhData?.kwh_price ?? DEFAULT_KWH_PRICE;
+  const opHours = operatingHoursCount(periods);
+  const hoursNightPct = nightPctFromHours(periods);
+  const useHours = path === "com" && (dnMode === "hours" || (comM === "kwh" && kwhUnit === "hour"));
+  const effectiveNightPct = useHours ? hoursNightPct : F.night[dn];
+  const currentDaily = Number(daily) > 0 ? dailyNeed(path ?? "res", comM ?? "bill", Number(daily), kwhPrice, kwhUnit, opHours) : 0;
   const [kwhEdit, setKwhEdit] = useState<string | null>(null);
   const saveKwhPrice = async () => {
     const v = Number(kwhEdit);
@@ -525,6 +536,8 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
   const chosenRef = useRef<HTMLHeadingElement>(null);
   const [showEqD, setShowEqD] = useState(false);
   const [eqNeed, setEqNeed] = useState<number | null>(null);
+  const reportDaily = eqNeed ?? (currentDaily > 0 ? currentDaily : null);
+  const reportLoads = useHours && reportDaily ? hourlyProfile(periods, reportDaily) : null;
   const setPriceLocal = (k: string, price: number) => setLines((p) => (p[k] ? { ...p, [k]: { ...p[k], price: Math.max(0, price || 0) } } : p));
   const catOfKey = (k: string) => items.find((r) => r.key === k)?.category;
   const swapLine = (oldKey: string, r: Row) => setLines((p) => {
@@ -646,14 +659,21 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
     } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
   };
   // Only the recommended system → load it straight away (no independence step).
-  const showTiers = (t0: Tiers | null) => { const nd = Number(daily) > 0 ? dailyNeed(path ?? "res", comM ?? "bill", Number(daily), kwhPrice) : undefined; setNightNeed(nd ? (nd * F.night[dn]) / 100 : null); const t = tiersDayNight(t0, dn, nd); setTiers(null); if (t) loadPreset(t.rec); };
-  const pickInv = (p: InvPick, dv: DayNight = dn) => {
+  const showTiers = (t0: Tiers | null) => {
+    const nd = currentDaily > 0 ? currentDaily : undefined;
+    setNightNeed(nd ? (nd * effectiveNightPct) / 100 : null);
+    const t = tiersDayNight(t0, dn, nd, useHours ? hoursNightPct : undefined);
+    setTiers(null);
+    if (t) loadPreset(t.rec);
+  };
+  const pickInv = (p: InvPick, nightPctOverride?: number) => {
     if (!eq) return;
     // User mode: day/night is asked after the inverter, right before battery/storage.
-    if (userMode && dnLate && !dnPicked && dv === dn && !pendPick) { setPendPick(p); return; }
+    if (userMode && dnLate && !dnPicked && nightPctOverride == null && !pendPick) { setPendPick(p); return; }
     setPendPick(null);
-    const sys = buildSystem(eq.template, items as EqItem[], eq.need, F.night[dv], p);
-    setNightNeed((eq.need * F.night[dv]) / 100); setEqNeed(eq.need);
+    const pct = nightPctOverride ?? effectiveNightPct;
+    const sys = buildSystem(eq.template, items as EqItem[], eq.need, pct, p);
+    setNightNeed((eq.need * pct) / 100); setEqNeed(eq.need);
     setLastEq(eq); setEq(null);
     loadPreset({ type: eq.type, group: `${p.kw} كيلو`, title: `${p.units > 1 ? `${p.units}× ` : ""}${p.kw} كيلو`, items: sys });
   };
@@ -748,14 +768,14 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
     if (invs) { if (invKw) return setInvKw(null); setInvs(null); setDnPicked(false); return; }
     if (dnPicked) return setDnPicked(false);
     if (valOk) return setValOk(false);
-    if (path === "com" && comM) { setComM(null); setDaily(""); return; }
-    setPath(null); setComM(null); setDaily("");
+    if (path === "com" && comM) { setComM(null); setKwhUnit("month"); setDnMode("preset"); setDaily(""); return; }
+    setPath(null); setComM(null); setKwhUnit("month"); setDnMode("preset"); setDaily("");
   };
   const startOver = () => {
     setShownOnce(false); setMsg(null); clearResult(); setBatDone(false); setPendPick(null); setExtrasDone(false); setExtraSel({ gnd: false, lp: false, mount: null });
     setEq(null); setBrandPick(null); setBrandSel(null); setLoadOpts(null); setInvMode(null); setVolt(null);
     setInvs(null); setInvKw(null); setDnPicked(false); setDnLate(false); setValOk(false);
-    setPath(null); setComM(null); setDaily("");
+    setPath(null); setComM(null); setKwhUnit("month"); setDnMode("preset"); setPeriods([{ from: 8, to: 22 }]); setDaily("");
   };
   const uBig = "rounded-xl border px-3 py-3 text-sm font-bold";
 
@@ -815,32 +835,66 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
           <h2 className={`flex items-center gap-2 text-lg font-bold ${userMode ? "justify-center" : ""}`}><FilePlus2 className="h-5 w-5 text-primary" />إنشاء عرض سعر</h2>
           <div className={userMode ? "flex flex-col gap-3" : "mr-auto flex flex-wrap items-center gap-1"}>
             {userMode ? (!path ? <><div className="text-sm font-bold">اختر نوع النظام:</div><div className="grid grid-cols-2 gap-3">{(["res", "com"] as const).map((k) => (
-              <Button key={k} type="button" variant="outline" onClick={() => { setPath(k); setDnPicked(false); setValOk(false); clearResult(); setLastEq(null); if (k === "res" && dn === 30) setDn(50); setComM(null); setTiers(null); setInvs(null); setInvKw(null); setEq(null); setDaily(""); }} className="h-14 text-base font-bold">{k === "res" ? "سكني" : "تجاري"}</Button>
+              <Button key={k} type="button" variant="outline" onClick={() => { setPath(k); setDnPicked(false); setValOk(false); clearResult(); setLastEq(null); if (k === "res" && dn === 30) setDn(50); setDnMode("preset"); setKwhUnit("month"); setComM(null); setTiers(null); setInvs(null); setInvKw(null); setEq(null); setDaily(""); }} className="h-14 text-base font-bold">{k === "res" ? "سكني" : "تجاري"}</Button>
             ))}</div></> : <button type="button" onClick={uBack} className="self-start rounded-lg bg-muted px-3 py-1.5 text-xs font-bold">→ رجوع</button>) : (["res", "com"] as const).map((k) => (
-              <Button key={k} type="button" size="sm" variant={path === k ? "default" : "secondary"} onClick={() => { setPath(path === k ? null : k); if (k === "res" && dn === 30) setDn(50); setComM(null); setTiers(null); setInvs(null); setInvKw(null); setEq(null); setDaily(""); }} className="font-bold">{k === "res" ? "سكني" : "تجاري"}</Button>
+              <Button key={k} type="button" size="sm" variant={path === k ? "default" : "secondary"} onClick={() => { setPath(path === k ? null : k); if (k === "res" && dn === 30) setDn(50); setDnMode("preset"); setKwhUnit("month"); setComM(null); setTiers(null); setInvs(null); setInvKw(null); setEq(null); setDaily(""); }} className="font-bold">{k === "res" ? "سكني" : "تجاري"}</Button>
             ))}
             {userMode && path === "com" && !comM && <div className="text-sm font-bold">ما متوسط استهلاكك للطاقة؟</div>}
             {path === "com" && (!userMode || !comM) && <div className={userMode ? "grid grid-cols-1 gap-2" : "contents"}>{(["bill", "kwh", "diesel"] as const).map((m) => (
-              <button key={m} type="button" onClick={() => { setComM(m); setDaily(""); setDnPicked(false); setValOk(false); clearResult(); }} className={`rounded-lg border font-semibold ${userMode ? "h-12 text-sm" : "px-2 py-1.5 text-xs"} ${comM === m ? "border-primary bg-primary/10 text-primary" : "bg-card"}`}>{userMode ? (m === "bill" ? "فاتورة شهرية (ريال)" : m === "kwh" ? "استهلاك شهري (كيلووات)" : "استهلاك الديزل (لتر)") : m === "bill" ? "فاتورة" : m === "kwh" ? "استهلاك شهري" : "الديزل"}</button>
+              <button key={m} type="button" onClick={() => { setComM(m); setKwhUnit("month"); setDnMode("preset"); setDaily(""); setDnPicked(false); setValOk(false); clearResult(); }} className={`rounded-lg border font-semibold ${userMode ? "h-12 text-sm" : "px-2 py-1.5 text-xs"} ${comM === m ? "border-primary bg-primary/10 text-primary" : "bg-card"}`}>{userMode ? (m === "bill" ? "فاتورة شهرية (ريال)" : m === "kwh" ? "استهلاك (كيلووات)" : "استهلاك الديزل (لتر)") : m === "bill" ? "فاتورة" : m === "kwh" ? "استهلاك (ك.و)" : "الديزل"}</button>
             ))}</div>}
+            {!userMode && path === "com" && comM === "kwh" && (
+              <div className="flex items-center gap-1">
+                {([["month", "شهري"], ["day", "يومي"], ["hour", "بالساعة"]] as const).map(([u, l]) => (
+                  <button key={u} type="button" onClick={() => { setKwhUnit(u); if (u === "hour") setDnMode("hours"); }} className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${kwhUnit === u ? "border-primary bg-primary/10 text-primary" : "bg-card"}`}>{l}</button>
+                ))}
+              </div>
+            )}
             {!userMode && (path === "res" || (path === "com" && comM)) && ([[30, "نهار 70 / ليل 30"], [50, "50 / 50"], [70, "ليل 70 / نهار 30"]] as const).filter(([v]) => !(path === "res" && v === 30)).map(([v, label]) => (
-              <button key={v} type="button" onClick={() => setDn(v)} className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${dn === v ? "border-primary bg-primary/10 text-primary" : "bg-card"}`}>{label}</button>
+              <button key={v} type="button" disabled={comM === "kwh" && kwhUnit === "hour"} onClick={() => { setDnMode("preset"); setDn(v); }} className={`rounded-lg border px-2 py-1.5 text-xs font-semibold disabled:opacity-40 ${!useHours && dn === v ? "border-primary bg-primary/10 text-primary" : "bg-card"}`}>{label}</button>
             ))}
+            {!userMode && path === "com" && comM && (
+              <button type="button" onClick={() => setDnMode("hours")} className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${useHours ? "border-primary bg-primary/10 text-primary" : "bg-card"}`}>حسب ساعات التشغيل</button>
+            )}
             {(path === "res" || (path === "com" && comM)) && (
-              <form ref={formRef} onSubmit={(e) => { e.preventDefault(); const n = Number(daily); if (!(n > 0)) return; setInvKw(null); const opts = path === "res" ? optionsForResBill(n, kwhPrice) : optionsForCom(comM ?? "bill", n, kwhPrice); setEq(null); const rec0 = opts[0]; if (rec0 && F.mode === "eq" && eqEligible(rec0)) { setTiers(null); setInvs(null); setLoadKw(""); setVolt(null); setLoadOpts(null); setBrandSel(null); setBrandPick(null); setInvMode(null); setLastEq(null); return setEq({ need: dailyNeed(path ?? "res", comM ?? "bill", n, kwhPrice), three: path === "com" || (rec0.type === "com" && templateOf(rec0).some(([k]) => /_3P/.test(k))), template: templateOf(rec0), type: path === "com" ? "com" : rec0.type ?? "res" }); } const ic = F.mode === "eq" ? inverterChoices(opts) : []; if (ic.length) { setTiers(null); setInvs(ic); return; } setInvs(null); const t = tiersFrom(opts); if (!t) { setTiers(null); return setMsg("لا توجد منظومة مناسبة — يُحوّل للموظف المختص"); } showTiers(t); }} className={userMode ? (dnPicked || (dnLate && valOk) ? "hidden" : "flex flex-col gap-3") : "flex items-center gap-1"}>
-                {userMode && !valOk && <div className="text-sm font-bold">{path === "res" || comM === "bill" ? "كم تدفع الفاتورة الشهرية بالريال اليمني؟" : comM === "kwh" ? "كم استهلاكك الشهري بالكيلووات؟" : "كم لتر ديزل تستهلك شهرياً؟"}</div>}
-                {!(userMode && valOk) && <input autoFocus onKeyDown={(e) => { if (userMode && !valOk && e.key === "Enter") { e.preventDefault(); e.currentTarget.form?.querySelector<HTMLButtonElement>("[data-continue]")?.click(); } }} value={daily} onChange={(e) => { setDaily(e.target.value.replace(/[^\d.]/g, "")); if (userMode) { setDnPicked(false); clearResult(); setEq(null); setInvs(null); } }} inputMode="decimal" placeholder={path === "res" || comM === "bill" ? "الفاتورة الشهرية (ريال)" : comM === "kwh" ? "الاستهلاك الشهري (كيلووات)" : "الديزل الشهري (لتر)"} className={userMode ? "h-14 w-full rounded-lg border bg-card px-3 text-center text-base" : "w-40 rounded-lg border bg-card px-2 py-1.5 text-xs"} />}
-                {userMode && !valOk && <Button data-continue type="button" disabled={!(Number(daily) > 0)} onClick={() => { setValOk(true); const n = Number(daily); const o = path === "res" ? optionsForResBill(n, kwhPrice) : optionsForCom(comM ?? "bill", n, kwhPrice); const late = !!o[0] && F.mode === "eq" && eqEligible(o[0]); setDnLate(late); setPendPick(null); if (late) setGo((g) => g + 1); }} className="h-12 text-base font-bold">متابعة</Button>}
+              <form ref={formRef} onSubmit={(e) => { e.preventDefault(); const n = Number(daily); if (!(n > 0)) return; if (useHours && opHours === 0) return setMsg("حدد فترة تشغيل صالحة"); setInvKw(null); const opts = path === "res" ? optionsForResBill(n, kwhPrice) : optionsForCom(comM ?? "bill", n, kwhPrice, kwhUnit, opHours); setEq(null); const rec0 = opts[0]; if (rec0 && F.mode === "eq" && eqEligible(rec0)) { setTiers(null); setInvs(null); setLoadKw(""); setVolt(null); setLoadOpts(null); setBrandSel(null); setBrandPick(null); setInvMode(null); setLastEq(null); return setEq({ need: dailyNeed(path ?? "res", comM ?? "bill", n, kwhPrice, kwhUnit, opHours), three: path === "com" || (rec0.type === "com" && templateOf(rec0).some(([k]) => /_3P/.test(k))), template: templateOf(rec0), type: path === "com" ? "com" : rec0.type ?? "res" }); } const ic = F.mode === "eq" ? inverterChoices(opts) : []; if (ic.length) { setTiers(null); setInvs(ic); return; } setInvs(null); const t = tiersFrom(opts); if (!t) { setTiers(null); return setMsg("لا توجد منظومة مناسبة — يُحوّل للموظف المختص"); } showTiers(t); }} className={userMode ? (dnPicked || (dnLate && valOk) ? "hidden" : "flex flex-col gap-3") : "flex items-center gap-1"}>
+                {userMode && !valOk && path === "com" && comM === "kwh" && (
+                  <div className="grid grid-cols-3 gap-2">
+                    {([["month", "شهري (ك.و/شهر)"], ["day", "يومي (ك.و/يوم)"], ["hour", "بالساعة (ك.و حمل)"]] as const).map(([u, l]) => (
+                      <button key={u} type="button" onClick={() => { setKwhUnit(u); if (u === "hour") setDnMode("hours"); }} className={`rounded-lg border px-2 py-2 text-xs font-bold ${kwhUnit === u ? "border-primary bg-primary/10 text-primary" : "bg-card"}`}>{l}</button>
+                    ))}
+                  </div>
+                )}
+                {userMode && !valOk && <div className="text-sm font-bold">{path === "res" || comM === "bill" ? "كم تدفع الفاتورة الشهرية بالريال اليمني؟" : comM === "kwh" ? (kwhUnit === "month" ? "كم استهلاكك الشهري بالكيلووات؟" : kwhUnit === "day" ? "كم استهلاكك اليومي بالكيلووات؟" : "ما متوسط الحمل بالكيلووات في الساعة؟") : "كم لتر ديزل تستهلك شهرياً؟"}</div>}
+                {!(userMode && valOk) && <input autoFocus onKeyDown={(e) => { if (userMode && !valOk && e.key === "Enter") { e.preventDefault(); e.currentTarget.form?.querySelector<HTMLButtonElement>("[data-continue]")?.click(); } }} value={daily} onChange={(e) => { setDaily(e.target.value.replace(/[^\d.]/g, "")); if (userMode) { setDnPicked(false); clearResult(); setEq(null); setInvs(null); } }} inputMode="decimal" placeholder={path === "res" || comM === "bill" ? "الفاتورة الشهرية (ريال)" : comM === "kwh" ? (kwhUnit === "month" ? "الاستهلاك الشهري (كيلووات)" : kwhUnit === "day" ? "الاستهلاك اليومي (كيلووات)" : "الحمل في الساعة (كيلووات)") : "الديزل الشهري (لتر)"} className={userMode ? "h-14 w-full rounded-lg border bg-card px-3 text-center text-base" : "w-40 rounded-lg border bg-card px-2 py-1.5 text-xs"} />}
+                {userMode && !valOk && path === "com" && comM === "kwh" && kwhUnit === "hour" && (
+                  <HoursPicker periods={periods} onChange={setPeriods} dailyPreview={Number(daily) > 0 ? Number(daily) * opHours : null} />
+                )}
+                {userMode && !valOk && <Button data-continue type="button" disabled={!(Number(daily) > 0) || (path === "com" && comM === "kwh" && kwhUnit === "hour" && opHours === 0)} onClick={() => { setValOk(true); const n = Number(daily); const isHr = path === "com" && comM === "kwh" && kwhUnit === "hour"; const o = path === "res" ? optionsForResBill(n, kwhPrice) : optionsForCom(comM ?? "bill", n, kwhPrice, kwhUnit, opHours); const late = !!o[0] && F.mode === "eq" && eqEligible(o[0]); setDnLate(late); setPendPick(null); if (isHr) { setDnMode("hours"); setDnPicked(true); setGo((g) => g + 1); } else if (late) setGo((g) => g + 1); }} className="h-12 text-base font-bold">متابعة</Button>}
                 {userMode ? valOk && <>
                   <div className="text-sm font-bold">اختر نسبة الاستهلاك</div>
                   <div className="text-xs text-muted-foreground">اختر النسبة الأقرب لاستخدامك بين النهار والليل (إذا استخدامك بالليل أكثر، نقترح لك منظومة ببطاريات أكبر)</div>
                   <div className="grid gap-2">{([[30, "☀️ نهار 70٪ / ليل 30٪"], [50, "⚖️ نهار 50٪ / ليل 50٪"], [70, "🌙 نهار 30٪ / ليل 70٪"]] as const).filter(([v]) => !(path === "res" && v === 30)).map(([v, label]) => (
-                    <Button key={v} type="button" variant={dnPicked && dn === v ? "default" : "outline"} aria-pressed={dnPicked && dn === v} className="h-12 text-sm font-bold" onClick={() => { setDn(v); setDnPicked(true); setGo((g) => g + 1); }}>{label}</Button>
-                  ))}</div>
+                    <Button key={v} type="button" variant={dnPicked && !useHours && dn === v ? "default" : "outline"} aria-pressed={dnPicked && !useHours && dn === v} className="h-12 text-sm font-bold" onClick={() => { setDnMode("preset"); setDn(v); setDnPicked(true); setGo((g) => g + 1); }}>{label}</Button>
+                  ))}
+                  {path === "com" && (
+                    <Button type="button" variant={dnMode === "hours" ? "default" : "outline"} className="h-12 text-sm font-bold" onClick={() => setDnMode("hours")}>🕒 حسب ساعات التشغيل</Button>
+                  )}</div>
+                  {path === "com" && dnMode === "hours" && (
+                    <div className="flex flex-col gap-2">
+                      <HoursPicker periods={periods} onChange={setPeriods} />
+                      <Button type="button" disabled={opHours === 0} className="h-12 text-sm font-bold" onClick={() => { setDnPicked(true); setGo((g) => g + 1); }}>متابعة بالساعات المحددة</Button>
+                    </div>
+                  )}
                 </> : <button type="submit" className="rounded-lg bg-primary px-2 py-1.5 text-xs font-bold text-primary-foreground">عرض</button>}
               </form>
             )}
           </div>
+          {!userMode && useHours && (
+            <div className="w-full">
+              <HoursPicker compact periods={periods} onChange={setPeriods} dailyPreview={comM === "kwh" && kwhUnit === "hour" && Number(daily) > 0 ? Number(daily) * opHours : null} />
+            </div>
+          )}
           <div className={`flex items-center gap-1 text-xs ${userMode ? "justify-center" : ""}`}>
             <span className="text-muted-foreground">سعر الكيلووات:</span>
             {userMode ? <span className="font-bold">{kwhPrice} ريال</span> : kwhEdit === null
@@ -855,8 +909,17 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
             <div className="text-sm font-bold">اختر نسبة الاستهلاك</div>
             <div className="text-xs text-muted-foreground">اختر النسبة الأقرب لاستخدامك بين النهار والليل (إذا استخدامك بالليل أكثر، نقترح لك منظومة ببطاريات أكبر)</div>
             <div className="grid gap-2">{([[30, "☀️ نهار 70٪ / ليل 30٪"], [50, "⚖️ نهار 50٪ / ليل 50٪"], [70, "🌙 نهار 30٪ / ليل 70٪"]] as const).filter(([v]) => !(eq?.type !== "com" && v === 30)).map(([v, label]) => (
-              <Button key={v} type="button" variant="outline" className="h-12 text-sm font-bold" onClick={() => { setDn(v); setDnPicked(true); pickInv(pendPick, v); }}>{label}</Button>
-            ))}</div>
+              <Button key={v} type="button" variant="outline" className="h-12 text-sm font-bold" onClick={() => { setDnMode("preset"); setDn(v); setDnPicked(true); pickInv(pendPick, F.night[v]); }}>{label}</Button>
+            ))}
+            {eq?.type === "com" && (
+              <Button type="button" variant={dnMode === "hours" ? "default" : "outline"} className="h-12 text-sm font-bold" onClick={() => setDnMode("hours")}>🕒 حسب ساعات التشغيل</Button>
+            )}</div>
+            {eq?.type === "com" && dnMode === "hours" && (
+              <div className="flex flex-col gap-2">
+                <HoursPicker periods={periods} onChange={setPeriods} />
+                <Button type="button" disabled={opHours === 0} className="h-12 text-sm font-bold" onClick={() => { setDnPicked(true); pickInv(pendPick, hoursNightPct); }}>متابعة بالساعات المحددة</Button>
+              </div>
+            )}
           </div>
         )}
         {eq && !(userMode && pendPick) && (
@@ -1053,7 +1116,7 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
       {(!userMode || uQuote) && <aside className="flex min-h-0 min-w-0 flex-col gap-1.5 rounded-xl border bg-card p-2 shadow-sm">
         {userMode && shownOnce && !preview ? <div className="flex flex-col gap-3 py-8">
           <button type="button" onClick={() => generate(chosen, true)} disabled={busy} className="rounded-xl bg-primary px-3 py-3 text-sm font-bold text-primary-foreground disabled:opacity-50">{busy ? "جارٍ الإنشاء..." : "عرض السعر"}</button>
-          <UserReports lines={chosen.map((l) => ({ key: l.key, name: l.name, qty: l.qty, price: l.price, category: catOfKey(l.key), specs: l.specs }))} total={total} dailyKwh={eqNeed ?? (Number(daily) > 0 ? dailyNeed(path ?? "res", comM ?? "bill", Number(daily), kwhPrice) : null)} city={cust.city} customer={cust.name} />
+          <UserReports lines={chosen.map((l) => ({ key: l.key, name: l.name, qty: l.qty, price: l.price, category: catOfKey(l.key), specs: l.specs }))} total={total} dailyKwh={reportDaily} loads={reportLoads} city={cust.city} customer={cust.name} />
           <button type="button" onClick={startOver} className="rounded-xl border px-3 py-3 text-sm font-bold">الرجوع للبداية</button>
         </div> : <>
         {!userMode && <select value={custId ?? ""} onChange={(e) => pickCustomer(e.target.value)} className="rounded-md border bg-background px-2 py-1 text-xs">
@@ -1096,7 +1159,7 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
           <span className="text-xs">الإجمالي</span><span className="text-base font-extrabold text-primary">{usd(total)}</span>
         </div>
         {!userMode && F.mode === "eq" && chosen.length > 0 && <button type="button" onClick={() => setShowEqD(true)} className="rounded-md border border-primary/50 py-1 text-xs font-bold text-primary hover:bg-primary/10">التفاصيل — كيف حُسب كل صنف</button>}
-        {showEqD && <EquationDetails lines={chosen} items={items as EqItem[]} need={eqNeed ?? (Number(daily) > 0 ? dailyNeed(path ?? "res", comM ?? "bill", Number(daily), kwhPrice) : null)} nightPct={F.night[dn]} loadKw={Number(loadKw) > 0 ? Number(loadKw) : null} onClose={() => setShowEqD(false)} />}
+        {showEqD && <EquationDetails lines={chosen} items={items as EqItem[]} need={reportDaily} nightPct={effectiveNightPct} loadKw={Number(loadKw) > 0 ? Number(loadKw) : null} onClose={() => setShowEqD(false)} />}
         {msg && <p className="text-center text-xs font-semibold text-primary">{msg}</p>}
         <div className="grid grid-cols-2 gap-1.5">
           <button onClick={() => generate()} disabled={busy} className="flex items-center justify-center gap-1 rounded-md bg-primary py-1.5 text-xs font-bold text-primary-foreground shadow transition hover:opacity-90 disabled:opacity-50"><Printer className="h-3.5 w-3.5" />{busy && !share ? "جارٍ الإنشاء..." : "إنشاء عرض السعر"}</button>
