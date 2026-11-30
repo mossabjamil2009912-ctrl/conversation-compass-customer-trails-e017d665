@@ -6,11 +6,11 @@ export const FEAS = {
 };
 
 export type FeasInput = {
-  capex: number; annualKwh: number; tariffUsd: number; escalation?: number; factor?: number; dieselPrice?: number;
+  capex: number; annualKwh: number; dieselPrice?: number; escalation?: number; factor?: number;
   batteryCapex?: number; batteryReplaceYear?: number; batteryReplacePct?: number;
 };
 export type FeasYear = {
-  year: number; kwh: number; tariff: number; saving: number; om: number; replacement: number;
+  year: number; kwh: number; dieselPrice: number; tariff: number; saving: number; om: number; replacement: number;
   net: number; cumulative: number; baselineCumulative: number; solarCumulative: number;
 };
 
@@ -24,16 +24,18 @@ function batteryReplacement(i: FeasInput) {
 
 export function cashFlow(i: FeasInput): FeasYear[] {
   const esc = i.escalation ?? FEAS.escalation, f = i.factor ?? 1, om = i.capex * FEAS.omPct;
+  const baseDiesel = i.dieselPrice ?? FEAS.dieselUsdPerL;
   const rep = batteryReplacement(i);
   const out: FeasYear[] = [];
   let cum = -i.capex, base = 0, solar = i.capex;
   for (let y = 1; y <= FEAS.years; y++) {
     const kwh = i.annualKwh * (1 - FEAS.degradation) ** (y - 1);
-    const tariff = i.tariffUsd * f * (1 + esc) ** (y - 1);
+    const dieselPrice = baseDiesel * f * (1 + esc) ** (y - 1);
+    const tariff = FEAS.dieselLPerKwh * dieselPrice;
     const replacement = rep.year === y ? rep.cost : 0;
     const saving = kwh * tariff, net = saving - om - replacement;
     cum += net; base += saving; solar += om + replacement;
-    out.push({ year: y, kwh, tariff, saving, om, replacement, net, cumulative: cum, baselineCumulative: base, solarCumulative: solar });
+    out.push({ year: y, kwh, dieselPrice, tariff, saving, om, replacement, net, cumulative: cum, baselineCumulative: base, solarCumulative: solar });
   }
   return out;
 }
@@ -53,20 +55,21 @@ export function feasibility(i: FeasInput) {
   const om = i.capex * FEAS.omPct;
   const rep = batteryReplacement(i);
   const dieselPrice = i.dieselPrice ?? FEAS.dieselUsdPerL;
+  const tariffUsd = FEAS.dieselLPerKwh * dieselPrice;
   let pvCost = i.capex, pvKwh = 0;
   flow.forEach((y) => { const d = (1 + FEAS.discount) ** y.year; pvCost += (om + y.replacement) / d; pvKwh += y.kwh / d; });
   const lifetimeKwh = flow.reduce((a, y) => a + y.kwh, 0);
   const lifetimeNet = flow[flow.length - 1]!.cumulative;
-  const annualSaving = i.annualKwh * i.tariffUsd * (i.factor ?? 1);
+  const annualSaving = i.annualKwh * tariffUsd * (i.factor ?? 1);
   const co2PerYear = (i.annualKwh * FEAS.co2KgPerKwh) / 1000;
   const dieselL = i.annualKwh * FEAS.dieselLPerKwh;
   const scenarios = [
-    { key: "low", label: "متحفظ", note: "تعرفة أقل 15% وبدون تصاعد", factor: 0.85, escalation: 0 },
-    { key: "base", label: "أساسي", note: "التعرفة المعتمدة وتصاعد 2%", factor: 1, escalation: i.escalation ?? FEAS.escalation },
-    { key: "high", label: "مرتفع", note: "تعرفة أعلى 15% وتصاعد 4%", factor: 1.15, escalation: 0.04 },
-  ].map((s) => { const f = cashFlow({ ...i, factor: s.factor, escalation: s.escalation }); return { ...s, tariff: i.tariffUsd * s.factor, annualSaving: i.annualKwh * i.tariffUsd * s.factor, payback: payback(i.capex, f), lifetimeNet: f[f.length - 1]!.cumulative }; });
+    { key: "low", label: "متحفظ", note: "سعر الديزل أقل 15% وبدون تصاعد", factor: 0.85, escalation: 0 },
+    { key: "base", label: "أساسي", note: "سعر الديزل المعتمد وتصاعد 2%", factor: 1, escalation: i.escalation ?? FEAS.escalation },
+    { key: "high", label: "مرتفع", note: "سعر الديزل أعلى 15% وتصاعد 4%", factor: 1.15, escalation: 0.04 },
+  ].map((s) => { const f = cashFlow({ ...i, factor: s.factor, escalation: s.escalation }); return { ...s, dieselPrice: dieselPrice * s.factor, tariff: tariffUsd * s.factor, annualSaving: i.annualKwh * tariffUsd * s.factor, payback: payback(i.capex, f), lifetimeNet: f[f.length - 1]!.cumulative }; });
   return {
-    flow, capex: i.capex, annualKwh: i.annualKwh, tariff: i.tariffUsd, escalation: i.escalation ?? FEAS.escalation, dieselPrice,
+    flow, capex: i.capex, annualKwh: i.annualKwh, tariff: tariffUsd, escalation: i.escalation ?? FEAS.escalation, dieselPrice,
     batteryReplaceCost: rep.cost, batteryReplaceYear: rep.year,
     annualSaving, monthlySaving: annualSaving / 12,
     paybackYears: payback(i.capex, flow), lifetimeNet, lifetimeKwh,

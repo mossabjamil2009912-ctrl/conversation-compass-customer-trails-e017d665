@@ -53,4 +53,14 @@ describe("SLD battery catalog electrical values", () => {
     expect(batteryElectrical(itemsFromLines([battery]), true).rate).toBe(0.5);
     expect(batteryElectrical(itemsFromLines([{ ...battery, specs: ["القدرة على التفريغ : ساعة واحدة"] }]), true).rate).toBeUndefined();
   });
+  it("extracts module Ah and computes bank Ah across parallel racks (54 × Hithium in 4 racks)", () => {
+    const hithium: QuoteLine = { ...battery, qty: 54, specs: ["فولتية البطارية: 51.2 فولت", "سعة الخلية: 314 أمبير ساعة"] };
+    const q = batteryElectrical(itemsFromLines([hithium, { ...controller, qty: 4 }]), true);
+    expect(q.racks).toBe(4);
+    expect(q.perRack).toEqual([14, 13]);
+    expect(q.bankV).toBe(665.6);
+    expect(q.bankVMax).toBe(716.8);
+    expect(q.moduleAh).toBe(314);
+    expect(q.bankAh).toBe(1256);
+  });
 });

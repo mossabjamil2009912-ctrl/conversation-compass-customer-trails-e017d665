@@ -7,7 +7,8 @@ import { FONT_B64 } from "@/lib/report-assets/font";
 import { LOGO_B64 } from "@/lib/report-assets/logo";
 import { shapeArabic } from "@/lib/arabic-shape";
 import type { ReportItems } from "@/lib/report-items";
-import { SITE, MONTHS, LOSSES, PANEL_W, simulate, kwpText, aspectsOf, SANAA_SITE, type SystemSpec, type Sim, type SiteData } from "@/lib/pvsyst-calc";
+import { batteryElectrical } from "@/lib/sld-data";
+import { SITE, MONTHS, LOSSES, PANEL_W, SENSITIVE_W, simulate, kwpText, aspectsOf, SANAA_SITE, type SystemSpec, type Sim, type SiteData } from "@/lib/pvsyst-calc";
 import { PVSYST_LOGO_B64 } from "@/lib/report-assets/pvsyst-logo";
 
 const W = 595, H = 842, M = 40;
@@ -64,7 +65,23 @@ function bars(c: Ctx, p: PDFPage, x: number, y: number, w: number, h: number, se
 }
 
 export async function buildReport(name: string, spec: SystemSpec, site: SiteData = SANAA_SITE, when = new Date(), items: ReportItems = {}): Promise<Uint8Array> {
-  const s: Sim = simulate(spec, site);
+  const hv = /_HV$/.test(items.inverter?.key ?? "") || /_HV$/.test(items.battery?.key ?? "");
+  const batElec = items.battery ? batteryElectrical(items, hv) : null;
+  const realBatV = batElec?.bankV
+    ? (batElec.bankVMax && batElec.bankVMax !== batElec.bankV && batElec.nominal && batElec.count && batElec.racks
+      ? Math.round(batElec.nominal * (batElec.count / batElec.racks) * 10) / 10
+      : batElec.bankV)
+    : undefined;
+  const realBatRange = batElec?.bankV && batElec.bankVMax && batElec.bankVMax !== batElec.bankV ? `${batElec.bankV}-${batElec.bankVMax} V` : undefined;
+  const simSpec: SystemSpec = {
+    ...spec,
+    ...(spec.batVoltage == null && realBatV ? { batVoltage: realBatV } : {}),
+    ...(spec.batVoltageRange == null && realBatRange ? { batVoltageRange: realBatRange } : {}),
+    ...(spec.batAh == null && batElec?.bankAh ? { batAh: batElec.bankAh } : {}),
+    ...(spec.batModuleAh == null && batElec?.moduleAh ? { batModuleAh: batElec.moduleAh } : {}),
+    ...(spec.batRacks == null && batElec?.racks ? { batRacks: batElec.racks } : {}),
+  };
+  const s: Sim = simulate(simSpec, site);
   const az = aspectsOf(site.dir).map((a) => (a + 540) % 360);
   const orient = (i: number): [string, string][] => az[i] == null ? [["", ""], ["", ""]] : [[`Orientation #${i + 1} - Fixed plane`, ""], ["Tilt/Azimuth", `${fmt(site.tilt, 1)} / ${az[i]} °`]];
   const sum = (a: number[]) => a.reduce((x, z) => x + z, 0);
@@ -89,6 +106,10 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
   const panelModel = items.panel?.model || `${spec.panelW || PANEL_W} Wp`;
   const batBrand = items.battery?.brand || "-";
   const batModel = items.battery?.model ? `${items.battery.model}${items.battery.qty > 1 ? ` x ${items.battery.qty}` : ""}` : "-";
+  const batVLabel = s.battery.vRange ? `${s.battery.v} V (${s.battery.vRange})` : `${s.battery.v} V`;
+  const batAhLabel = s.battery.racks && s.battery.moduleAh
+    ? `${s.battery.racks} Racks x ${fmt(s.battery.moduleAh)} Ah (${fmt(s.battery.ah)} Ah)`
+    : `${fmt(s.battery.ah)} Ah`;
 
   // 1 — cover
   {
@@ -118,7 +139,7 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
     rows(c, p, M + 175, y - 30, orient(1), 120);
     txt(p, "PV Array", M + 8, y - 62, c.b, 7); rows(c, p, M + 8, y - 72, [["Nb. of modules", `${spec.panels} units`], ["Pnom total", `${kwpText(s.kwp)} kWp`]], 110);
     txt(p, "Inverters", M + 175, y - 62, c.b, 7); rows(c, p, M + 175, y - 72, [["Nb. of units", `${spec.invCount} units`], ["Total power", `${s.acKw} kWac`], ["Pnom ratio", fmt(s.pnomRatio, 2)]], 110);
-    txt(p, "Battery pack", M + 350, y - 62, c.b, 7); rows(c, p, M + 350, y - 72, [["Storage strategy", "Self-consumption"], ["Voltage", `${s.battery.v} V`], ["Capacity", `${fmt(s.battery.ah)} Ah`], ["Energy", `${s.battery.kwh} kWh`]], 150);
+    txt(p, "Battery pack", M + 350, y - 62, c.b, 7); rows(c, p, M + 350, y - 72, [["Storage strategy", "Self-consumption"], ["Voltage", batVLabel], ["Capacity", batAhLabel], ["Energy", `${s.battery.kwh} kWh`]], 150);
     y -= 145; box(c, p, "Results summary", y, 50);
     rows(c, p, M + 8, y - 18, [["Produced Energy", `${fmt(s.produced)} kWh/year`], ["Used Energy", `${fmt(s.used)} kWh/year`]], 140);
     rows(c, p, M + 190, y - 18, [["Specific production", `${fmt(s.specific)} kWh/kWp/year`]], 140);
@@ -132,8 +153,8 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
     let y = H - 95;
     const extra = s.hourly ? 30 : 0;
     box(c, p, "General parameters", y, 120 + extra);
-    rows(c, p, M + 8, y - 18, [...orient(0), ["Nb. of sheds", `${az.length === 1 ? s.shedsSouth + s.shedsNorth : s.shedsSouth} units`], ["Sheds spacing", "5.00 m"], ["Sensitive width", "2.38 m"], ["GCR", "48.1 %"]], 150);
-    rows(c, p, M + 190, y - 18, [...orient(1), ["Nb. of sheds", az[1] == null ? "-" : `${s.shedsNorth} units`], ["Sheds spacing", "5.00 m"], ["Sensitive width", "2.38 m"], ["GCR", "48.1 %"]], 150);
+    rows(c, p, M + 8, y - 18, [...orient(0), ["Nb. of sheds", `${az.length === 1 ? s.shedsSouth + s.shedsNorth : s.shedsSouth} units`], ["Sheds spacing", `${fmt(s.pitch, 2)} m`], ["Sensitive width", `${fmt(SENSITIVE_W, 2)} m`], ["GCR", `${fmt(s.gcr, 1)} %`]], 150);
+    rows(c, p, M + 190, y - 18, [...orient(1), ["Nb. of sheds", az[1] == null ? "-" : `${s.shedsNorth} units`], ["Sheds spacing", az[1] == null ? "-" : `${fmt(s.pitch, 2)} m`], ["Sensitive width", az[1] == null ? "-" : `${fmt(SENSITIVE_W, 2)} m`], ["GCR", az[1] == null ? "-" : `${fmt(s.gcr, 1)} %`]], 150);
     rows(c, p, M + 370, y - 18, [["Models used", ""], ["Transposition", "Perez"], ["Diffuse", "Perez, Meteonorm"], ["Horizon", "Free Horizon"], ["Bifaciality factor", "80 %"]], 130);
     txt(p, "User's needs - Monthly values (MWh/mth)", M + 8, y - 88, c.b, 7);
     const cw = (W - 2 * M - 16) / 13;
@@ -155,7 +176,7 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
     txt(p, "Inverter", M + 270, y - 16, c.b, 7);
     rows(c, p, M + 270, y - 26, [["Manufacturer", invBrand], ["Model", invName], ["Unit Nom. Power", `${spec.kw} kWac`], ["Number of inverters", `${spec.invCount} units`], ["Total power", `${s.acKw} kWac`], ["Pnom ratio (DC:AC)", fmt(s.pnomRatio, 2)]], 230);
     txt(p, "Battery", M + 8, y - 110, c.b, 7);
-    rows(c, p, M + 8, y - 120, [["Manufacturer", batBrand], ["Model", batModel], ["Storage", "Self-consumption"], ["Voltage", `${s.battery.v} V`], ["Nominal Capacity (C10)", `${fmt(s.battery.ah)} Ah`], ["Nominal energy", `${s.battery.kwh} kWh`], ["Operating SOC limits", "98.0 / 10.0 %"]], 200);
+    rows(c, p, M + 8, y - 120, [["Manufacturer", batBrand], ["Model", batModel], ["Storage", "Self-consumption"], ["Voltage", batVLabel], ["Nominal Capacity (C10)", batAhLabel], ["Nominal energy", `${s.battery.kwh} kWh`], ["Operating SOC limits", "98.0 / 10.0 %"]], 200);
     txt(p, "Array losses", M + 270, y - 110, c.b, 7);
     rows(c, p, M + 270, y - 120, [["Array soiling loss fraction", "3.0 %"], ["LID loss fraction", "2.00 %"], ["Module quality loss", "-0.75 %"], ["Module mismatch loss", "2.00 % at MPP"], ["Unavailability (time fraction)", "2.0 %"]], 230);
   }
@@ -189,7 +210,8 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
     txt(p, `${fmt(sum(site.globHor), 0)} kWh/m²`, x0, y - 25, c.b, 7);
     txt(p, "Global horizontal irradiation", x0 + 190, y - 25, c.b, 7);
     let width = 140;
-    LOSSES.forEach(([k, v], i) => {
+    const losses: [string, string][] = LOSSES.map(([k, v], i) => i === 1 ? [k, `-${fmt(s.shadingLoss, 2)}%`] : [k, v]);
+    losses.forEach(([k, v], i) => {
       const yy = y - 50 - i * 36;
       p.drawRectangle({ x: x0, y: yy - 30, width, height: 30, color: rgb(0.93, 0.95, 1), borderColor: BLUE, borderWidth: 0.4 });
       const pct = parseFloat(v);

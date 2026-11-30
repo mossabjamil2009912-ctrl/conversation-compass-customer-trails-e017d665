@@ -49,8 +49,9 @@ export function batteryElectrical(items: ReportItems, hv: boolean) {
   const hvRacks = hv && count && racks > 0 && racks <= count ? racks : undefined;
   // Modules spread as evenly as possible: the first (count % racks) racks hold one more.
   const perRack = hvRacks && count ? [Math.ceil(count / hvRacks), Math.floor(count / hvRacks)] : undefined;
-  const bankV = nominal && count ? (!hv ? nominal : perRack ? nominal * perRack[1]! : undefined) : undefined;
-  const bankVMax = nominal && perRack ? nominal * perRack[0]! : bankV;
+  const cleanV = (v: number | undefined) => v == null ? undefined : Math.round(v * 100) / 100;
+  const bankV = cleanV(nominal && count ? (!hv ? nominal : perRack ? nominal * perRack[1]! : undefined) : undefined);
+  const bankVMax = cleanV(nominal && perRack ? nominal * perRack[0]! : bankV);
   const parallel = hv ? hvRacks : count;
   const dod = positive(numbers(specValue(specs, /عمق التفريغ|\bDoD\b/i))[0]);
   const rate = positive(Number(specValue(specs, /القدرة على التفريغ|discharge.*rate|C.?rate/i).match(/(\d+(?:\.\d+)?)\s*C\b/i)?.[1] ?? 0));
@@ -60,7 +61,13 @@ export function batteryElectrical(items: ReportItems, hv: boolean) {
   const dischargeA = positive(Number(continuousPart.match(/\d+(?:\.\d+)?\s*\/\s*(\d+(?:\.\d+)?)/)?.[1] ?? 0)) ?? chargeA;
   const maxLine = specValue(specs, /اعلى تيار|أعلى تيار|الحد الأقصى.*تيار|تيار.*الحد الأقصى|maximum.*current|max.*current/i);
   const maxA = positive(numbers(maxLine.split(/الحد الأقصى|maximum|max\b/i).at(-1) ?? "")[0]);
-  return { nominal, bankV, bankVMax, count, racks: hvRacks, perRack, parallel, dod: dod && dod <= 100 ? dod : undefined, rate, chargeA, dischargeA, maxA };
+  const ahLine = specValue(specs, /أمبير\s*ساعة|امبير\s*ساعة|\bAh\b/i);
+  const explicitAh = positive(Number(ahLine.match(/(\d+(?:\.\d+)?)\s*(?:أمبير\s*ساعة|امبير\s*ساعة|Ah\b)/i)?.[1] ?? 0));
+  const kwhLine = specValue(specs, /سعة البطارية|Nominal.*energy|Capacity/i);
+  const modKwh = positive(Number(kwhLine.match(/(\d+(?:\.\d+)?)\s*(?:كيلو|kWh\b)/i)?.[1] ?? 0));
+  const moduleAh = explicitAh ?? (nominal && modKwh ? Math.round((modKwh * 1000) / nominal) : undefined);
+  const bankAh = moduleAh && parallel ? Math.round(moduleAh * parallel * 100) / 100 : undefined;
+  return { nominal, bankV, bankVMax, count, racks: hvRacks, perRack, parallel, moduleAh, bankAh, dod: dod && dod <= 100 ? dod : undefined, rate, chargeA, dischargeA, maxA };
 }
 export function sldData(spec: SystemSpec, items: ReportItems, f: Formulas = F) {
   const d = design(spec, items.battery?.qty);

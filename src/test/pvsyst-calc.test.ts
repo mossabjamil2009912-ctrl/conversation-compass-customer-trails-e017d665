@@ -86,3 +86,24 @@ describe("string layout and explicit daily need", () => {
     expect(s.sf).toBeCloseTo(Math.min(100, (s.produced / s.used) * 100), 2);
   });
 });
+
+describe("real battery specs and row spacing (pitch / GCR)", () => {
+  it("uses real rack voltage and Ah when provided instead of 640V default", () => {
+    const s = simulate({ kw: 125, invCount: 3, three: true, panels: 731, batKwh: 864, batVoltage: 691.2, batVoltageRange: "665.6-716.8 V", batAh: 1256, batModuleAh: 314, batRacks: 4 });
+    expect(s.battery.v).toBe(691.2);
+    expect(s.battery.ah).toBe(1256);
+    expect(s.battery.racks).toBe(4);
+    expect(s.battery.moduleAh).toBe(314);
+  });
+  it("computes GCR and near-shading loss from user-selected pitch", () => {
+    const base = simulate({ kw: 125, invCount: 3, three: true, panels: 731, batKwh: 864, pitch: 5 }, { ...SANAA_SITE, tilt: 15 });
+    const tight = simulate({ kw: 125, invCount: 3, three: true, panels: 731, batKwh: 864, pitch: 3 }, { ...SANAA_SITE, tilt: 15 });
+    const wide = simulate({ kw: 125, invCount: 3, three: true, panels: 731, batKwh: 864, pitch: 6 }, { ...SANAA_SITE, tilt: 15 });
+    expect(base.gcr).toBe(47.6);
+    expect(tight.gcr).toBe(79.3);
+    expect(wide.gcr).toBe(39.7);
+    expect(tight.shadingLoss).toBeGreaterThan(base.shadingLoss);
+    expect(tight.produced).toBeLessThan(base.produced);
+    expect(wide.shadingLoss).toBeLessThan(base.shadingLoss);
+  });
+});

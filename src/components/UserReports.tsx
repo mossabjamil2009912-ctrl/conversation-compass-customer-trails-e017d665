@@ -31,14 +31,14 @@ const big = "rounded-xl border px-3 py-3 text-sm font-bold";
 const chip = (on: boolean) => `rounded-lg border px-2 py-2 text-xs font-bold ${on ? "border-primary bg-primary/10 text-primary" : "bg-card"}`;
 const save = (url: string, file: string) => { const a = document.createElement("a"); a.href = url; a.download = file; a.click(); };
 
-export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }: { lines: ReportLine[]; total: number; kwhPrice: number; dailyKwh: number | null; city: string; customer: string }) {
+export function UserReports({ lines, total, dailyKwh, city, customer }: { lines: ReportLine[]; total: number; dailyKwh: number | null; city: string; customer: string }) {
   const siteFn = useServerFn(getStudySite);
   const spec = specFromLines(lines);
   const items = itemsFromLines(lines);
   const [dlg, setDlg] = useState<"pv" | "fe" | null>(null);
-  const [tilt, setTilt] = useState("15"); const [dir, setDir] = useState<Direction>("s");
+  const [tilt, setTilt] = useState("15"); const [dir, setDir] = useState<Direction>("s"); const [pitch, setPitch] = useState("5");
   const [cty, setCty] = useState<string>(Object.entries(CITY_AR).find(([, l]) => city && city.includes(l.split(" ")[0]!))?.[0] ?? "sanaa");
-  const [company, setCompany] = useState(customer); const [rate, setRate] = useState("535"); const [diesel, setDiesel] = useState("1.1");
+  const [company, setCompany] = useState(customer); const [diesel, setDiesel] = useState("1.1");
   const [repYear, setRepYear] = useState("12"); const [repPct, setRepPct] = useState("100");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
@@ -50,16 +50,16 @@ export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }
 
   const pvsyst = () => run(async () => {
     const t = Number(digits(tilt)); if (!(t >= 0 && t <= 60)) throw new Error("الميلان بين 0 و 60 درجة");
+    const p = Number(digits(pitch)); if (!(p > 2.38 && p <= 30)) throw new Error("التباعد بين الصفوف يجب أن يكون بين 2.5 و 30 متر");
     const site = await siteFn({ data: { city: cty, tilt: t, dir } });
     const { buildReport } = await import("@/lib/pvsyst-pdf");
-    pdfView("دراسة PVsyst", await buildReport(who, { ...spec!, dailyKwh }, site, new Date(), items), `${who}_PVsyst.pdf`);
+    pdfView("دراسة PVsyst", await buildReport(who, { ...spec!, dailyKwh, pitch: p }, site, new Date(), items), `${who}_PVsyst.pdf`);
   });
   const sld = () => run(async () => {
     const { buildSld } = await import("@/lib/sld-pdf"); const { buildSldDxf } = await import("@/lib/sld-dxf");
     pdfView("مخطط SLD", await buildSld(who, spec!, new Date(), items), `${who}_SLD.pdf`, { label: "ملف أوتوكاد DXF", file: `${who}_SLD.dxf`, data: buildSldDxf(who, spec!, items.battery?.qty, items) });
   });
   const feas = () => run(async () => {
-    const r = Number(digits(rate)); if (!(r > 0)) throw new Error("أدخل سعر صرف الدولار");
     if (!company.trim()) throw new Error("أدخل اسم الشركة");
     const dp = Number(digits(diesel)); if (!(dp > 0)) throw new Error("أدخل سعر لتر الديزل");
     const ry = Number(digits(repYear)); const rp = Number(digits(repPct));
@@ -67,7 +67,7 @@ export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }
     const { feasibility } = await import("@/lib/feasibility-calc"); const { feasibilityHtml } = await import("@/lib/feasibility-report");
     const sim = simulate({ ...spec!, dailyKwh }, SANAA_SITE);
     const annualKwh = Math.round(dailyKwh ? Math.min(sim.produced, dailyKwh * 365) : sim.produced);
-    const f = feasibility({ capex: total, annualKwh, tariffUsd: kwhPrice / r, dieselPrice: dp, batteryCapex, batteryReplaceYear: ry, batteryReplacePct: rp / 100 });
+    const f = feasibility({ capex: total, annualKwh, dieselPrice: dp, batteryCapex, batteryReplaceYear: ry, batteryReplacePct: rp / 100 });
     setView({ title: "دراسة الجدوى الاقتصادية", html: feasibilityHtml(f, { company: company.trim(), city: CITY_AR[cty] ?? "صنعاء", reference: "ACTES-F-" + Date.now().toString().slice(-6), kwp: sim.kwp, invKw: spec!.kw * spec!.invCount, batKwh: spec!.batKwh, invName: itemLabel(items.inverter), batName: itemLabel(items.battery) }), file: `دراسة جدوى - ${company.trim()}` });
   });
   const printHtml = () => { const w = window.open("", "_blank"); if (!w || !view?.html) return; w.document.write(view.html.replace("</body>", "<script>onload=()=>print()</script></body>")); w.document.close(); };
@@ -88,9 +88,11 @@ export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }
           <input value={tilt} onChange={(e) => setTilt(e.target.value.replace(/[^\d.٠-٩]/g, ""))} inputMode="decimal" aria-label="ميلان آخر" placeholder="ميلان آخر" className="h-10 rounded-lg border bg-background px-3 text-center text-sm" />
           <div className="text-xs font-bold">الاتجاه</div>
           <div className="grid grid-cols-3 gap-1">{(Object.keys(DIR_LABEL) as Direction[]).map((d) => <button key={d} type="button" onClick={() => setDir(d)} className={chip(dir === d)}>{DIR_LABEL[d]}</button>)}</div>
+          <div className="text-xs font-bold">التباعد بين الصفوف (متر)</div>
+          <div className="grid grid-cols-4 gap-1">{["3", "4", "5", "6"].map((v) => <button key={v} type="button" onClick={() => setPitch(v)} className={chip(pitch === v)}>{v} م</button>)}</div>
+          <input value={pitch} onChange={(e) => setPitch(e.target.value.replace(/[^\d.٠-٩]/g, ""))} inputMode="decimal" aria-label="التباعد بين الصفوف" placeholder="التباعد بالمتر" className="h-10 rounded-lg border bg-background px-3 text-center text-sm" />
         </> : <>
           <input value={company} onChange={(e) => setCompany(e.target.value)} aria-label="اسم الشركة" placeholder="اسم الشركة" className="h-11 rounded-lg border bg-background px-3 text-center text-sm" />
-          <label className="flex items-center justify-between gap-2 text-xs font-bold">سعر صرف الدولار (ريال)<input value={rate} onChange={(e) => setRate(e.target.value.replace(/[^\d.٠-٩]/g, ""))} inputMode="decimal" className="h-9 w-24 rounded-lg border bg-background px-2 text-center text-sm" /></label>
           <label className="flex items-center justify-between gap-2 text-xs font-bold">سعر لتر الديزل بالدولار<input value={diesel} onChange={(e) => setDiesel(e.target.value.replace(/[^\d.٠-٩]/g, ""))} inputMode="decimal" className="h-9 w-24 rounded-lg border bg-background px-2 text-center text-sm" /></label>
           {batteryCapex > 0 && <>
             <label className="flex items-center justify-between gap-2 text-xs font-bold">سنة استبدال البطاريات (0 = بدون)<input value={repYear} onChange={(e) => setRepYear(e.target.value.replace(/[^\d٠-٩]/g, ""))} inputMode="numeric" className="h-9 w-24 rounded-lg border bg-background px-2 text-center text-sm" /></label>

@@ -19,6 +19,7 @@ export const REF = {
 };
 export const PANEL_W = 720;
 export const PR = 0.8651;
+export const SENSITIVE_W = 2.38;
 export const LOSSES: [string, string][] = [
   ["Global incident in coll. plane", "-0.56%"], ["Near Shadings: irradiance loss", "-0.14%"], ["Soiling loss factor", "-3.00%"],
   ["IAM factor on global", "-0.26%"], ["PV loss due to irradiance level", "-0.12%"], ["PV loss due to temperature", "-4.68%"],
@@ -74,7 +75,11 @@ export function parseTilt(v: string | number | null | undefined): number | null 
 export type SiteData = { name: string; lat: number; lon: number; alt: number; tilt: number; dir: Direction; globHor: number[]; diffHor: number[]; tAmb: number[]; globInc: number[]; source: string };
 export const SANAA_SITE: SiteData = { name: "Sanaa", lat: SITE.lat, lon: SITE.lon, alt: SITE.alt, tilt: SITE.tilt, dir: "ns", globHor: REF.globHor, diffHor: REF.diffHor, tAmb: REF.tAmb, globInc: REF.globInc, source: "Meteonorm 9.0" };
 
-export type SystemSpec = { kw: number; invCount: number; three: boolean; panels: number; batKwh: number; panelW?: number; loads?: number[] | null; dailyKwh?: number | null };
+export type SystemSpec = {
+  kw: number; invCount: number; three: boolean; panels: number; batKwh: number; panelW?: number;
+  loads?: number[] | null; dailyKwh?: number | null; pitch?: number | null;
+  batVoltage?: number | null; batVoltageRange?: string | null; batAh?: number | null; batModuleAh?: number | null; batRacks?: number | null;
+};
 /** Exact kWp text, no rounding (float noise only). */
 export const kwpText = (n: number) => String(Number(n.toFixed(6)));
 
@@ -116,8 +121,16 @@ const r = (n: number, d = 0) => Math.round(n * 10 ** d) / 10 ** d;
 export function simulate(s: SystemSpec, site: SiteData = SANAA_SITE) {
   const kwp = (s.panels * (s.panelW || PANEL_W)) / 1000;
   const toUser = REF.produced / REF.eArray.reduce((a, b) => a + b, 0);
-  // Output to the user = kWp × plane irradiation × PR (the reference run's PR: 285.12 × 2338.5 × 0.8651 = 576,816 kWh).
-  const eGrid = site.globInc.map((g) => r(kwp * g * PR));
+  // Row spacing (pitch) determines GCR and near-shading irradiance loss (calibrated to -0.14% at tilt 7.5°, pitch 5.0 m).
+  const pitch = s.pitch != null && s.pitch > SENSITIVE_W ? r(s.pitch, 2) : 5;
+  const gcr = r((SENSITIVE_W / pitch) * 100, 1);
+  const tiltRad = (site.tilt * Math.PI) / 180;
+  const shadeRatio = site.tilt > 0 ? (SENSITIVE_W * Math.sin(tiltRad)) / Math.max(0.2, pitch - SENSITIVE_W * Math.cos(tiltRad)) : 0;
+  const refRatio = (SENSITIVE_W * Math.sin((SITE.tilt * Math.PI) / 180)) / (5 - SENSITIVE_W * Math.cos((SITE.tilt * Math.PI) / 180));
+  const shadingLoss = shadeRatio > 0 ? Math.min(18, r(0.14 * (shadeRatio / refRatio) ** 1.4, 2)) : 0;
+  const effPr = PR * ((1 - shadingLoss / 100) / (1 - 0.0014));
+  // Output to the user = kWp × plane irradiation × effPr (at reference pitch 5 m, tilt 7.5°: 285.12 × 2338.5 × 0.8651 = 576,816 kWh).
+  const eGrid = site.globInc.map((g) => r(kwp * g * effPr));
   const eArray = eGrid.map((e) => r(e / toUser));
   const globEff = site.globInc.map((g, i) => r(g * (REF.globEff[i]! / REF.globInc[i]!), 1));
   const produced = eGrid.reduce((a, b) => a + b, 0);
@@ -128,21 +141,26 @@ export function simulate(s: SystemSpec, site: SiteData = SANAA_SITE) {
   const dailyNeed = hourly ? loadDay : (explicitDaily ?? Math.min(produced / 365, Math.max(s.batKwh * 0.9 + kwp * 1.5, kwp * 2)));
   const eUser = DAYS.map((d) => r(dailyNeed * d));
   const used = eUser.reduce((a, b) => a + b, 0);
-  const prMonth = site.globInc.map(() => r(PR, 3));
+  const prMonth = site.globInc.map(() => r(effPr, 3));
   const acKw = s.kw * s.invCount;
-  const batV = s.batKwh >= 30 ? 640 : 51.2;
+  const batV = s.batVoltage && s.batVoltage > 0 ? r(s.batVoltage, 1) : (s.batKwh >= 30 ? 640 : 51.2);
+  const batAh = s.batAh && s.batAh > 0 ? r(s.batAh) : (s.batKwh ? r((s.batKwh * 1000) / batV) : 0);
   const { strings, perString: series } = stringLayout(s.panels, s.three);
   const sheds = Math.max(2, strings);
   return {
     site, globEff, kwp, acKw, produced, used,
     specific: r(produced / kwp),
-    pr: r(PR * 100, 2),
+    pr: r(effPr * 100, 2),
     sf: (hourly || explicitDaily) && used > 0 ? r(Math.min(100, (produced / used) * 100), 2) : 100,
     hourly, loadDay: r(loadDay, 2), loadPeak: hourly ? Math.max(...hourly) : 0,
     pnomRatio: r(kwp / acKw, 2),
     eArray, eGrid, eUser, prMonth,
     needsMwh: eUser.map((e) => r(e / 1000, 2)),
-    battery: { v: batV, ah: s.batKwh ? r((s.batKwh * 1000) / batV) : 0, kwh: s.batKwh },
+    battery: {
+      v: batV, vRange: s.batVoltageRange ?? null, ah: batAh,
+      moduleAh: s.batModuleAh ? r(s.batModuleAh) : null, racks: s.batRacks ?? null, kwh: s.batKwh,
+    },
+    pitch, gcr, shadingLoss,
     series, strings,
     shedsSouth: Math.ceil(sheds / 2), shedsNorth: Math.floor(sheds / 2),
     area: r(s.panels * 3.11),
