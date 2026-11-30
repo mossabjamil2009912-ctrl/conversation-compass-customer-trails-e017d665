@@ -27,4 +27,10 @@ describe("itemsFromLines", () => {
     expect(r.inverter).toMatchObject({ brand: "Deye", model: "SUN-8K-SG02LP1", qty: 2 });
     expect(r.battery?.brand).toBe("Pylontech"); expect(r.battery?.qty).toBe(3);
   });
+  it("recognizes Solis with Arabic spelling سوليس and extracts the model", () => {
+    const r = itemsFromLines([
+      { name: "إنفرتر سوليس هايبرد 125 كيلو وات 3 فاز جهد عالي", qty: 4, category: "inverters", specs: ["الموديل: S6-EH3P125K10-NV-YD-H"] },
+    ]);
+    expect(r.inverter).toMatchObject({ brand: "Solis", model: "S6-EH3P125K10-NV-YD-H", qty: 4 });
+  });
 });

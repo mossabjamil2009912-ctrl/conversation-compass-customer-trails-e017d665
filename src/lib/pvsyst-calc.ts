@@ -1,5 +1,6 @@
 // Simulation numbers for a customer's system, scaled from the reference PVsyst run
 // (Dhamran Sawan Center, Sanaa, 396 × 720 W, Meteonorm 9.0). Pure functions — no I/O.
+import { stringLayout } from "@/lib/sld-calc";
 
 export const SITE = { name: "Sanaa", country: "Yemen", lat: 15.3539, lon: 44.2059, alt: 2258, tz: "UTC+3", albedo: 0.2, tilt: 7.5 };
 export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -73,7 +74,7 @@ export function parseTilt(v: string | number | null | undefined): number | null 
 export type SiteData = { name: string; lat: number; lon: number; alt: number; tilt: number; dir: Direction; globHor: number[]; diffHor: number[]; tAmb: number[]; globInc: number[]; source: string };
 export const SANAA_SITE: SiteData = { name: "Sanaa", lat: SITE.lat, lon: SITE.lon, alt: SITE.alt, tilt: SITE.tilt, dir: "ns", globHor: REF.globHor, diffHor: REF.diffHor, tAmb: REF.tAmb, globInc: REF.globInc, source: "Meteonorm 9.0" };
 
-export type SystemSpec = { kw: number; invCount: number; three: boolean; panels: number; batKwh: number; panelW?: number; loads?: number[] | null };
+export type SystemSpec = { kw: number; invCount: number; three: boolean; panels: number; batKwh: number; panelW?: number; loads?: number[] | null; dailyKwh?: number | null };
 /** Exact kWp text, no rounding (float noise only). */
 export const kwpText = (n: number) => String(Number(n.toFixed(6)));
 
@@ -123,20 +124,20 @@ export function simulate(s: SystemSpec, site: SiteData = SANAA_SITE) {
   // Customer's own 24 hourly loads (kW) give the real daily need; otherwise estimate from the system size.
   const hourly = s.loads && s.loads.length === 24 && s.loads.some((v) => v > 0) ? s.loads.map((v) => Math.max(0, +v || 0)) : null;
   const loadDay = hourly ? hourly.reduce((a, b) => a + b, 0) : 0;
-  const dailyNeed = hourly ? loadDay : Math.min(produced / 365, Math.max(s.batKwh * 0.9 + kwp * 1.5, kwp * 2));
+  const explicitDaily = !hourly && s.dailyKwh != null && s.dailyKwh > 0 ? s.dailyKwh : null;
+  const dailyNeed = hourly ? loadDay : (explicitDaily ?? Math.min(produced / 365, Math.max(s.batKwh * 0.9 + kwp * 1.5, kwp * 2)));
   const eUser = DAYS.map((d) => r(dailyNeed * d));
   const used = eUser.reduce((a, b) => a + b, 0);
   const prMonth = site.globInc.map(() => r(PR, 3));
   const acKw = s.kw * s.invCount;
   const batV = s.batKwh >= 30 ? 640 : 51.2;
-  const series = s.panels >= 18 ? 18 : Math.max(1, s.panels);
-  const strings = Math.ceil(s.panels / series);
-  const sheds = Math.max(2, Math.ceil(s.panels / 18));
+  const { strings, perString: series } = stringLayout(s.panels, s.three);
+  const sheds = Math.max(2, strings);
   return {
     site, globEff, kwp, acKw, produced, used,
     specific: r(produced / kwp),
     pr: r(PR * 100, 2),
-    sf: hourly ? r(Math.min(100, (produced / used) * 100), 2) : 100,
+    sf: (hourly || explicitDaily) && used > 0 ? r(Math.min(100, (produced / used) * 100), 2) : 100,
     hourly, loadDay: r(loadDay, 2), loadPeak: hourly ? Math.max(...hourly) : 0,
     pnomRatio: r(kwp / acKw, 2),
     eArray, eGrid, eUser, prMonth,

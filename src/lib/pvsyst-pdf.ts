@@ -79,7 +79,12 @@ export async function buildReport(name: string, spec: SystemSpec, site: SiteData
   };
   doc.setTitle(`${name} - Simulation report`); doc.setAuthor("ACTES");
   const invBrand = items.inverter?.brand || "-";
-  const invName = items.inverter?.model || `${spec.kw} kW${spec.three ? " 3-phase" : ""}`;
+  const rawInvModel = items.inverter?.model?.trim() || "";
+  const invName = rawInvModel
+    ? (invBrand !== "-" && rawInvModel.toLowerCase() !== invBrand.toLowerCase()
+      ? `${invBrand} ${spec.kw} kW (${rawInvModel})`
+      : `${invBrand !== "-" ? invBrand : rawInvModel} ${spec.kw} kW`)
+    : (invBrand !== "-" ? `${invBrand} ${spec.kw} kW` : `${spec.kw} kW${spec.three ? " 3-phase" : ""}`);
   const panelBrand = items.panel?.brand || "Suntech";
   const panelModel = items.panel?.model || `${spec.panelW || PANEL_W} Wp`;
   const batBrand = items.battery?.brand || "-";

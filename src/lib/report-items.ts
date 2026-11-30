@@ -5,7 +5,7 @@ import { BOT_PRESETS, type BotLine } from "@/lib/bot-presets";
 const BRANDS: [RegExp, string][] = [
   [/ليو\s*باور/, "LeoPower"], [/دايا|ديي|deye/i, "Deye"], [/بايلونتك|pylontech/i, "Pylontech"],
   [/فليستي|فليسيتي|felicity/i, "Felicity"],
-  [/هيثيوم|huthium|hithium/i, "Hithium"], [/سنتك|suntech/i, "Suntech"], [/سولس|solis/i, "Solis"],
+  [/هيثيوم|huthium|hithium/i, "Hithium"], [/سنتك|suntech/i, "Suntech"], [/سوليس|سولس|solis/i, "Solis"],
 ];
 const brandOf = (s: string) => BRANDS.find(([r]) => r.test(s))?.[1] ?? "";
 const modelOf = (l: BotLine) => {

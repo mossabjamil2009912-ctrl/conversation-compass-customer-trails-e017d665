@@ -1,19 +1,39 @@
 // Economic feasibility & environmental benefit of a quoted system (25-year cash flow) — same math as the ACTES reference app.
-export const FEAS = { years: 25, degradation: 0.005, omPct: 0.01, discount: 0.06, dieselLPerKwh: 0.33, co2KgPerKwh: 0.75, dieselUsdPerL: 1.1, escalation: 0.02 };
+export const FEAS = {
+  years: 25, degradation: 0.005, omPct: 0.01, discount: 0.06,
+  dieselLPerKwh: 0.33, co2KgPerKwh: 0.75, dieselUsdPerL: 1.1, escalation: 0.02,
+  batteryReplaceYear: 12, batteryReplacePct: 1,
+};
 
-export type FeasInput = { capex: number; annualKwh: number; tariffUsd: number; escalation?: number; factor?: number; dieselPrice?: number };
-export type FeasYear = { year: number; kwh: number; tariff: number; saving: number; om: number; net: number; cumulative: number; baselineCumulative: number; solarCumulative: number };
+export type FeasInput = {
+  capex: number; annualKwh: number; tariffUsd: number; escalation?: number; factor?: number; dieselPrice?: number;
+  batteryCapex?: number; batteryReplaceYear?: number; batteryReplacePct?: number;
+};
+export type FeasYear = {
+  year: number; kwh: number; tariff: number; saving: number; om: number; replacement: number;
+  net: number; cumulative: number; baselineCumulative: number; solarCumulative: number;
+};
+
+function batteryReplacement(i: FeasInput) {
+  const year = i.batteryReplaceYear ?? FEAS.batteryReplaceYear;
+  const pct = i.batteryReplacePct ?? FEAS.batteryReplacePct;
+  const cap = i.batteryCapex ?? 0;
+  const cost = cap > 0 && pct > 0 && year >= 1 && year <= FEAS.years ? Math.round(cap * pct) : 0;
+  return { year: cost > 0 ? year : null, cost };
+}
 
 export function cashFlow(i: FeasInput): FeasYear[] {
   const esc = i.escalation ?? FEAS.escalation, f = i.factor ?? 1, om = i.capex * FEAS.omPct;
+  const rep = batteryReplacement(i);
   const out: FeasYear[] = [];
   let cum = -i.capex, base = 0, solar = i.capex;
   for (let y = 1; y <= FEAS.years; y++) {
     const kwh = i.annualKwh * (1 - FEAS.degradation) ** (y - 1);
     const tariff = i.tariffUsd * f * (1 + esc) ** (y - 1);
-    const saving = kwh * tariff, net = saving - om;
-    cum += net; base += saving; solar += om;
-    out.push({ year: y, kwh, tariff, saving, om, net, cumulative: cum, baselineCumulative: base, solarCumulative: solar });
+    const replacement = rep.year === y ? rep.cost : 0;
+    const saving = kwh * tariff, net = saving - om - replacement;
+    cum += net; base += saving; solar += om + replacement;
+    out.push({ year: y, kwh, tariff, saving, om, replacement, net, cumulative: cum, baselineCumulative: base, solarCumulative: solar });
   }
   return out;
 }
@@ -31,9 +51,10 @@ export function payback(capex: number, flow: FeasYear[]): number | null {
 export function feasibility(i: FeasInput) {
   const flow = cashFlow(i);
   const om = i.capex * FEAS.omPct;
+  const rep = batteryReplacement(i);
   const dieselPrice = i.dieselPrice ?? FEAS.dieselUsdPerL;
   let pvCost = i.capex, pvKwh = 0;
-  flow.forEach((y) => { const d = (1 + FEAS.discount) ** y.year; pvCost += om / d; pvKwh += y.kwh / d; });
+  flow.forEach((y) => { const d = (1 + FEAS.discount) ** y.year; pvCost += (om + y.replacement) / d; pvKwh += y.kwh / d; });
   const lifetimeKwh = flow.reduce((a, y) => a + y.kwh, 0);
   const lifetimeNet = flow[flow.length - 1]!.cumulative;
   const annualSaving = i.annualKwh * i.tariffUsd * (i.factor ?? 1);
@@ -46,6 +67,7 @@ export function feasibility(i: FeasInput) {
   ].map((s) => { const f = cashFlow({ ...i, factor: s.factor, escalation: s.escalation }); return { ...s, tariff: i.tariffUsd * s.factor, annualSaving: i.annualKwh * i.tariffUsd * s.factor, payback: payback(i.capex, f), lifetimeNet: f[f.length - 1]!.cumulative }; });
   return {
     flow, capex: i.capex, annualKwh: i.annualKwh, tariff: i.tariffUsd, escalation: i.escalation ?? FEAS.escalation, dieselPrice,
+    batteryReplaceCost: rep.cost, batteryReplaceYear: rep.year,
     annualSaving, monthlySaving: annualSaving / 12,
     paybackYears: payback(i.capex, flow), lifetimeNet, lifetimeKwh,
     lcoe: pvKwh > 0 ? pvCost / pvKwh : null, roi: i.capex > 0 ? Math.round((lifetimeNet / i.capex) * 100) : null, scenarios,

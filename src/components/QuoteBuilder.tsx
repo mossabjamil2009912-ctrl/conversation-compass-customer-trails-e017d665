@@ -1053,7 +1053,7 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
       {(!userMode || uQuote) && <aside className="flex min-h-0 min-w-0 flex-col gap-1.5 rounded-xl border bg-card p-2 shadow-sm">
         {userMode && shownOnce && !preview ? <div className="flex flex-col gap-3 py-8">
           <button type="button" onClick={() => generate(chosen, true)} disabled={busy} className="rounded-xl bg-primary px-3 py-3 text-sm font-bold text-primary-foreground disabled:opacity-50">{busy ? "جارٍ الإنشاء..." : "عرض السعر"}</button>
-          <UserReports lines={chosen.map((l) => ({ key: l.key, name: l.name, qty: l.qty, category: catOfKey(l.key), specs: l.specs }))} total={total} kwhPrice={kwhPrice} dailyKwh={eqNeed ?? (Number(daily) > 0 ? dailyNeed(path ?? "res", comM ?? "bill", Number(daily), kwhPrice) : null)} city={cust.city} customer={cust.name} />
+          <UserReports lines={chosen.map((l) => ({ key: l.key, name: l.name, qty: l.qty, price: l.price, category: catOfKey(l.key), specs: l.specs }))} total={total} kwhPrice={kwhPrice} dailyKwh={eqNeed ?? (Number(daily) > 0 ? dailyNeed(path ?? "res", comM ?? "bill", Number(daily), kwhPrice) : null)} city={cust.city} customer={cust.name} />
           <button type="button" onClick={startOver} className="rounded-xl border px-3 py-3 text-sm font-bold">الرجوع للبداية</button>
         </div> : <>
         {!userMode && <select value={custId ?? ""} onChange={(e) => pickCustomer(e.target.value)} className="rounded-md border bg-background px-2 py-1 text-xs">

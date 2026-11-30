@@ -70,3 +70,19 @@ describe("panel wattage and exact kWp", () => {
     expect(kwpText(simulate(parseSystem("8 كيلو — 8 ألواح 720W")!).kwp)).toBe("5.76");
   });
 });
+
+describe("string layout and explicit daily need", () => {
+  it("matches SLD string layout for 731 three-phase panels (43 × 17)", () => {
+    const s = simulate({ kw: 125, invCount: 4, three: true, panels: 731, batKwh: 896 });
+    expect(s.strings).toBe(43);
+    expect(s.series).toBe(17);
+    expect(s.strings * s.series).toBe(731);
+  });
+  it("uses entered dailyKwh (86,000 kWh/month) for User's needs and Solar Fraction", () => {
+    const s = simulate({ kw: 125, invCount: 4, three: true, panels: 731, batKwh: 896, dailyKwh: 86000 / 30 });
+    expect(s.eUser[3]).toBe(86000); // April (30 days)
+    expect(s.eUser[0]).toBe(88867); // January (31 days)
+    expect(Math.abs(s.used - Math.round((86000 / 30) * 365))).toBeLessThanOrEqual(5);
+    expect(s.sf).toBeCloseTo(Math.min(100, (s.produced / s.used) * 100), 2);
+  });
+});

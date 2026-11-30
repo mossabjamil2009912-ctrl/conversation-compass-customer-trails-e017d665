@@ -46,7 +46,8 @@ export function feasibilityHtml(f: Feas, m: FeasMeta, date = new Date()) {
   const ds = date.toLocaleDateString("en-GB");
   const logo = `data:image/png;base64,${LOGO_B64}`;
   const head = (title: string, sub: string) => `<div class="head"><div><h1>${title}</h1><p>${sub}</p></div><img src="${logo}" alt="ACTES" /></div>`;
-  const flowRows = f.flow.map((y) => `<tr><td>${y.year}</td><td>${n(y.kwh)}</td><td>${n(y.tariff, 3)}</td><td>${n(y.saving)}</td><td>${n(y.om)}</td><td>${n(y.net)}</td><td class="${y.cumulative >= 0 ? "pos" : "neg"}">${n(y.cumulative)}</td></tr>`).join("");
+  const hasRep = f.batteryReplaceCost > 0;
+  const flowRows = f.flow.map((y) => `<tr${y.replacement > 0 ? ' class="base"' : ""}><td>${y.year}</td><td>${n(y.kwh)}</td><td>${n(y.tariff, 3)}</td><td>${n(y.saving)}</td><td>${n(y.om)}</td>${hasRep ? `<td>${y.replacement > 0 ? n(y.replacement) : "—"}</td>` : ""}<td>${n(y.net)}</td><td class="${y.cumulative >= 0 ? "pos" : "neg"}">${n(y.cumulative)}</td></tr>`).join("");
   const scenRows = f.scenarios.map((s) => `<tr${s.key === "base" ? ' class="base"' : ""}><td>${esc(s.label)}</td><td>${esc(s.note)}</td><td>${n(s.tariff, 3)}</td><td>${n(s.annualSaving)}</td><td>${s.payback ? `${n(s.payback, 1)} y` : "—"}</td><td>${n(s.lifetimeNet)}</td></tr>`).join("");
   return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
 <title>${esc(`دراسة الجدوى الاقتصادية — ${m.company}`)}</title>
@@ -120,7 +121,7 @@ export function feasibilityHtml(f: Feas, m: FeasMeta, date = new Date()) {
   <table><thead><tr><th>السيناريو</th><th>الفرضية</th><th>التعرفة $/kWh</th><th>الوفر السنوي $</th><th>الاسترداد</th><th>صافي 25 سنة $</th></tr></thead><tbody>${scenRows}</tbody></table>
 
   <h2>جدول التدفق النقدي لـ 25 سنة</h2>
-  <table><thead><tr><th>السنة</th><th>الإنتاج kWh</th><th>التعرفة $/kWh</th><th>الوفر $</th><th>الصيانة $</th><th>الصافي $</th><th>التراكمي $</th></tr></thead><tbody>${flowRows}</tbody></table>
+  <table><thead><tr><th>السنة</th><th>الإنتاج kWh</th><th>التعرفة $/kWh</th><th>الوفر $</th><th>الصيانة $</th>${hasRep ? "<th>استبدال البطاريات $</th>" : ""}<th>الصافي $</th><th>التراكمي $</th></tr></thead><tbody>${flowRows}</tbody></table>
 
   <h2>الأثر البيئي والمكافئات</h2>
   <div class="kpis">
@@ -136,6 +137,7 @@ export function feasibilityHtml(f: Feas, m: FeasMeta, date = new Date()) {
 
   <div class="note">
     الفرضيات: عمر تشغيلي ${FEAS.years} سنة، تدهور أداء الألواح ${FEAS.degradation * 100}% سنوياً، تكلفة تشغيل وصيانة ${FEAS.omPct * 100}% من قيمة المنظومة سنوياً،
+    ${hasRep ? `استبدال البطاريات بتكلفة ${n(f.batteryReplaceCost)} $ في السنة ${f.batteryReplaceYear}،` : ""}
     تصاعد تعرفة الطاقة ${n(f.escalation * 100, 1)}% سنوياً، معدل خصم ${FEAS.discount * 100}%، استهلاك مولد الديزل ${FEAS.dieselLPerKwh} لتر لكل كيلوواط ساعة،
     وسعر لتر الديزل ${n(f.dieselPrice, 2)} دولار. الأرقام تقديرية أُعدّت بواسطة القسم الهندسي — أكتس لأنظمة الطاقة وحلولها.
   </div>

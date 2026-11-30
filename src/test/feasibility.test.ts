@@ -28,4 +28,17 @@ describe("feasibility (reference app math)", () => {
     expect(r.env.dieselCost).toBeCloseTo(3300 * 1.1, 6);
     expect(r.scenarios.map((s) => s.label)).toEqual(["متحفظ", "أساسي", "مرتفع"]);
   });
+  it("includes battery replacement in year 12 when batteryCapex is provided", () => {
+    const base = feasibility({ capex: 100000, annualKwh: 200000, tariffUsd: 0.3 });
+    const withRep = feasibility({ capex: 100000, annualKwh: 200000, tariffUsd: 0.3, batteryCapex: 30000 });
+    expect(withRep.batteryReplaceYear).toBe(12);
+    expect(withRep.batteryReplaceCost).toBe(30000);
+    expect(withRep.flow[11]!.replacement).toBe(30000);
+    expect(withRep.flow[11]!.net).toBeCloseTo(base.flow[11]!.net - 30000, 6);
+    expect(withRep.lifetimeNet).toBeCloseTo(base.lifetimeNet - 30000, 6);
+    expect(withRep.lcoe!).toBeGreaterThan(base.lcoe!);
+    const disabled = feasibility({ capex: 100000, annualKwh: 200000, tariffUsd: 0.3, batteryCapex: 30000, batteryReplaceYear: 0 });
+    expect(disabled.batteryReplaceCost).toBe(0);
+    expect(disabled.lifetimeNet).toBeCloseTo(base.lifetimeNet, 6);
+  });
 });

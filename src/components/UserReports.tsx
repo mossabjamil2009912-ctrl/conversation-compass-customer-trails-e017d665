@@ -7,7 +7,7 @@ import { itemsFromLines, itemLabel } from "@/lib/report-items";
 import { getStudySite } from "@/lib/user-reports.functions";
 import { CITY_AR, DIR_LABEL, simulate, SANAA_SITE, type Direction, type SystemSpec } from "@/lib/pvsyst-calc";
 
-export type ReportLine = { key: string; name: string; qty: number; category?: string | null | undefined; specs?: string[] | undefined };
+export type ReportLine = { key: string; name: string; qty: number; price?: number | undefined; category?: string | null | undefined; specs?: string[] | undefined };
 const digits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
 const num = (s: string, re: RegExp) => { const m = digits(s).match(re); return m?.[1] ? parseFloat(m[1]) : 0; };
 
@@ -39,9 +39,11 @@ export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }
   const [tilt, setTilt] = useState("15"); const [dir, setDir] = useState<Direction>("s");
   const [cty, setCty] = useState<string>(Object.entries(CITY_AR).find(([, l]) => city && city.includes(l.split(" ")[0]!))?.[0] ?? "sanaa");
   const [company, setCompany] = useState(customer); const [rate, setRate] = useState("535"); const [diesel, setDiesel] = useState("1.1");
+  const [repYear, setRepYear] = useState("12"); const [repPct, setRepPct] = useState("100");
   const [busy, setBusy] = useState(false); const [err, setErr] = useState<string | null>(null);
   const [view, setView] = useState<View | null>(null);
   const who = (customer || company || "Customer").trim();
+  const batteryCapex = lines.filter((l) => l.category === "batteries").reduce((s, l) => s + (l.price ?? 0) * l.qty, 0);
 
   const pdfView = (title: string, bin: Uint8Array, file: string, extra?: View["extra"]) => setView({ title, url: URL.createObjectURL(new Blob([bin as BlobPart], { type: "application/pdf" })), file, extra });
   const run = async (fn: () => Promise<void>) => { setBusy(true); setErr(null); try { await fn(); setDlg(null); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
@@ -50,7 +52,7 @@ export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }
     const t = Number(digits(tilt)); if (!(t >= 0 && t <= 60)) throw new Error("الميلان بين 0 و 60 درجة");
     const site = await siteFn({ data: { city: cty, tilt: t, dir } });
     const { buildReport } = await import("@/lib/pvsyst-pdf");
-    pdfView("دراسة PVsyst", await buildReport(who, spec!, site, new Date(), items), `${who}_PVsyst.pdf`);
+    pdfView("دراسة PVsyst", await buildReport(who, { ...spec!, dailyKwh }, site, new Date(), items), `${who}_PVsyst.pdf`);
   });
   const sld = () => run(async () => {
     const { buildSld } = await import("@/lib/sld-pdf"); const { buildSldDxf } = await import("@/lib/sld-dxf");
@@ -60,10 +62,12 @@ export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }
     const r = Number(digits(rate)); if (!(r > 0)) throw new Error("أدخل سعر صرف الدولار");
     if (!company.trim()) throw new Error("أدخل اسم الشركة");
     const dp = Number(digits(diesel)); if (!(dp > 0)) throw new Error("أدخل سعر لتر الديزل");
+    const ry = Number(digits(repYear)); const rp = Number(digits(repPct));
+    if (batteryCapex > 0 && (!(ry >= 0 && ry <= 25) || !(rp >= 0 && rp <= 200))) throw new Error("تحقق من سنة ونسبة استبدال البطاريات");
     const { feasibility } = await import("@/lib/feasibility-calc"); const { feasibilityHtml } = await import("@/lib/feasibility-report");
-    const sim = simulate(spec!, SANAA_SITE);
+    const sim = simulate({ ...spec!, dailyKwh }, SANAA_SITE);
     const annualKwh = Math.round(dailyKwh ? Math.min(sim.produced, dailyKwh * 365) : sim.produced);
-    const f = feasibility({ capex: total, annualKwh, tariffUsd: kwhPrice / r, dieselPrice: dp });
+    const f = feasibility({ capex: total, annualKwh, tariffUsd: kwhPrice / r, dieselPrice: dp, batteryCapex, batteryReplaceYear: ry, batteryReplacePct: rp / 100 });
     setView({ title: "دراسة الجدوى الاقتصادية", html: feasibilityHtml(f, { company: company.trim(), city: CITY_AR[cty] ?? "صنعاء", reference: "ACTES-F-" + Date.now().toString().slice(-6), kwp: sim.kwp, invKw: spec!.kw * spec!.invCount, batKwh: spec!.batKwh, invName: itemLabel(items.inverter), batName: itemLabel(items.battery) }), file: `دراسة جدوى - ${company.trim()}` });
   });
   const printHtml = () => { const w = window.open("", "_blank"); if (!w || !view?.html) return; w.document.write(view.html.replace("</body>", "<script>onload=()=>print()</script></body>")); w.document.close(); };
@@ -88,6 +92,10 @@ export function UserReports({ lines, total, kwhPrice, dailyKwh, city, customer }
           <input value={company} onChange={(e) => setCompany(e.target.value)} aria-label="اسم الشركة" placeholder="اسم الشركة" className="h-11 rounded-lg border bg-background px-3 text-center text-sm" />
           <label className="flex items-center justify-between gap-2 text-xs font-bold">سعر صرف الدولار (ريال)<input value={rate} onChange={(e) => setRate(e.target.value.replace(/[^\d.٠-٩]/g, ""))} inputMode="decimal" className="h-9 w-24 rounded-lg border bg-background px-2 text-center text-sm" /></label>
           <label className="flex items-center justify-between gap-2 text-xs font-bold">سعر لتر الديزل بالدولار<input value={diesel} onChange={(e) => setDiesel(e.target.value.replace(/[^\d.٠-٩]/g, ""))} inputMode="decimal" className="h-9 w-24 rounded-lg border bg-background px-2 text-center text-sm" /></label>
+          {batteryCapex > 0 && <>
+            <label className="flex items-center justify-between gap-2 text-xs font-bold">سنة استبدال البطاريات (0 = بدون)<input value={repYear} onChange={(e) => setRepYear(e.target.value.replace(/[^\d٠-٩]/g, ""))} inputMode="numeric" className="h-9 w-24 rounded-lg border bg-background px-2 text-center text-sm" /></label>
+            <label className="flex items-center justify-between gap-2 text-xs font-bold">نسبة تكلفة الاستبدال (%)<input value={repPct} onChange={(e) => setRepPct(e.target.value.replace(/[^\d.٠-٩]/g, ""))} inputMode="decimal" className="h-9 w-24 rounded-lg border bg-background px-2 text-center text-sm" /></label>
+          </>}
         </>}
         <label className="flex flex-col gap-1 text-xs font-bold">المحافظة
           <select value={cty} onChange={(e) => setCty(e.target.value)} className="h-10 rounded-lg border bg-background px-2 text-sm">{Object.entries(CITY_AR).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>

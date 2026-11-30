@@ -13,15 +13,21 @@ export const dropDC = (len: number, amps: number, mm2: number, volts: number) =>
 export const dropAC = (len: number, amps: number, mm2: number, three: boolean) =>
   three ? (Math.sqrt(3) * len * amps * RHO) / (mm2 * 400) * 100 : (2 * len * amps * RHO) / (mm2 * 230) * 100;
 
+/** Shared PV string layout (single source of truth for SLD and PVsyst). */
+export function stringLayout(panels: number, three: boolean) {
+  const mppt = three ? { min: 200, max: 1000 } : { min: 120, max: 500 };
+  const maxPer = Math.floor(mppt.max / (PANEL.voc * COLD));
+  const count = Math.max(1, panels);
+  const strings = Math.ceil(count / maxPer);
+  const perString = Math.ceil(count / strings);
+  return { mppt, strings, perString, panels: count };
+}
+
 /** batQty = real battery count from the quote; module size then follows the quote instead of a fixed 5/16 kWh guess. */
 export function design(s: SystemSpec, batQty?: number) {
   const three = s.three;
-  const mppt = three ? { min: 200, max: 1000 } : { min: 120, max: 500 };
   const mpptInputs = s.kw <= 12 ? 2 : 4;
-  const maxPer = Math.floor(mppt.max / (PANEL.voc * COLD));
-  const panels = Math.max(1, s.panels);
-  const strings = Math.ceil(panels / maxPer);
-  const perString = Math.ceil(panels / strings);
+  const { mppt, strings, perString, panels } = stringLayout(s.panels, three);
   const voc = Math.floor(perString * PANEL.voc);
   const vmp = perString * PANEL.vmp;
   const panelW = s.panelW || PANEL.w;
