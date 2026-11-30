@@ -51,7 +51,8 @@ body{margin:0;font-family:"Cairo","Segoe UI",Tahoma,Arial,sans-serif;color:#1118
 .sec-h .sub{font-size:7.5pt;color:#6b7280;text-align:left}
 .kv-row{display:flex;align-items:center;justify-content:space-between;padding:2.2mm 0;border-bottom:1px solid #f1f5f9;font-size:9.5pt}
 .kv-row:last-of-type{border-bottom:none}
-.kv-row b{font-size:11.5pt;font-weight:800;color:#111827;direction:ltr}
+.kv-row b{font-size:11pt;font-weight:800;color:#111827}
+.ltr{direction:ltr;unicode-bidi:isolate;display:inline-block}
 .banner-green{margin-top:2.5mm;background:#ecfdf5;color:#166534;border-radius:6px;padding:2.2mm 3mm;text-align:center;font-weight:800;font-size:9pt}
 .kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:2.5mm}
 .kpi{border:1px solid #e5e7eb;border-radius:7px;padding:2.8mm 2.5mm;text-align:center;position:relative;background:#fff}
@@ -59,7 +60,7 @@ body{margin:0;font-family:"Cairo","Segoe UI",Tahoma,Arial,sans-serif;color:#1118
 .kpi .dot{width:6px;height:6px;border-radius:50%;position:absolute;top:2.2mm;left:2.2mm;background:#374151}
 .kpi .dot.red{background:#c81e1e}.kpi .dot.green{background:#15803d}
 .kpi .lbl{font-size:7.5pt;color:#4b5563;margin-bottom:1.2mm}
-.kpi .val{font-size:11.5pt;font-weight:800;color:#111827;direction:ltr}
+.kpi .val{font-size:11.5pt;font-weight:800;color:#111827}
 .kpi .hint{font-size:6.8pt;color:#6b7280;margin-top:1mm}
 table.tbl{width:100%;border-collapse:collapse;font-size:8pt;border-top:2.5px solid #c81e1e}
 table.tbl th{background:#1e3a5f;color:#fff;padding:2.2mm 2.5mm;font-weight:700;text-align:right;font-size:7.8pt}
@@ -86,7 +87,7 @@ table.tbl .num{text-align:center;direction:ltr}
 .two-col{display:grid;grid-template-columns:1fr 1fr;gap:5mm}
 .std-row{display:flex;justify-content:space-between;padding:1.8mm 0;border-bottom:1px solid #f1f5f9;font-size:8pt}
 .std-row:last-child{border-bottom:none}
-.std-row b{color:#111827;direction:ltr}
+.std-row b{color:#111827}
 .chart-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:1mm}
 .chart-head b{font-size:8pt;color:#111827}
 .chart-head span{font-size:7pt;color:#6b7280}
@@ -176,23 +177,23 @@ export function feasibilityHtml(f: Feas, m: FeasMeta, date = new Date()) {
 
   <div class="card">
     <div style="font-size:8pt;color:#6b7280;margin-bottom:1.5mm">ملخص الاستثمار</div>
-    <div class="kv-row"><span>الاستثمار المطلوب</span><b>$${n(f.capex)}</b></div>
-    <div class="kv-row"><span>التوفير في 5 سنوات</span><b>$${n(f.saving5y)}</b></div>
-    <div class="kv-row"><span>صافي الوفر التراكمي</span><b>$${n(f.net5y)}</b></div>
+    <div class="kv-row"><span>الاستثمار المطلوب</span><b class="ltr">$${n(f.capex)}</b></div>
+    <div class="kv-row"><span>التوفير في 5 سنوات</span><b class="ltr">$${n(f.saving5y)}</b></div>
+    <div class="kv-row"><span>صافي الوفر التراكمي</span><b class="ltr">$${n(f.net5y)}</b></div>
     <div class="banner-green">خفض فاتورة الديزل الحالية بنسبة ${dieselCutPct}%</div>
   </div>
 
   ${secHead("01 — لوحة المؤشرات", "الأثر التنفيذي", "المؤشرات الأساسية للمنظومة، محسوبة على أساس التشغيل السنوي الكامل.")}
   <div class="card">
     <div class="kpi-grid">
-      <div class="kpi hl"><i class="dot red"></i><div class="lbl">إجمالي القدرة الشمسية</div><div class="val">${n(m.kwp, 2)} kWp</div><div class="hint">${esc(m.panelLabel || (m.panels ? `${n(m.panels)} لوح × ${m.panelW ?? 720}W` : "قدرة شمسية مركبة"))}</div></div>
-      <div class="kpi"><i class="dot"></i><div class="lbl">سعة التخزين المركبة</div><div class="val">${n(m.batKwh)} kWh</div><div class="hint">${esc(m.batName || (m.batKwh > 0 ? "بطاريات LiFePO4" : "بدون تخزين"))}</div></div>
-      <div class="kpi"><i class="dot"></i><div class="lbl">التكلفة الاستثمارية</div><div class="val">$ ${n(f.capex)}</div><div class="hint">CAPEX</div></div>
-      <div class="kpi hl"><i class="dot"></i><div class="lbl">التوفير المالي السنوي</div><div class="val">$ ${n(f.annualSaving)}</div><div class="hint">عند $${n(f.dieselPrice, 3)}/L</div></div>
+      <div class="kpi hl"><i class="dot red"></i><div class="lbl">إجمالي القدرة الشمسية</div><div class="val"><span class="ltr">${n(m.kwp, 2)} kWp</span></div><div class="hint">${esc(m.panelLabel || (m.panels ? `${n(m.panels)} لوح × ${m.panelW ?? 720}W` : "قدرة شمسية مركبة"))}</div></div>
+      <div class="kpi"><i class="dot"></i><div class="lbl">سعة التخزين المركبة</div><div class="val"><span class="ltr">${n(m.batKwh)} kWh</span></div><div class="hint">${esc(m.batName || (m.batKwh > 0 ? "بطاريات LiFePO4" : "بدون تخزين"))}</div></div>
+      <div class="kpi"><i class="dot"></i><div class="lbl">التكلفة الاستثمارية</div><div class="val"><span class="ltr">$ ${n(f.capex)}</span></div><div class="hint">CAPEX</div></div>
+      <div class="kpi hl"><i class="dot"></i><div class="lbl">التوفير المالي السنوي</div><div class="val"><span class="ltr">$ ${n(f.annualSaving)}</span></div><div class="hint">عند <span class="ltr">$${n(f.dieselPrice, 3)}</span>/لتر</div></div>
       <div class="kpi hl"><i class="dot green"></i><div class="lbl">فترة الاسترداد</div><div class="val">${pbMoText}</div><div class="hint">${f.paybackYears != null ? `${n(f.paybackYears, 1)} سنة` : "—"}</div></div>
-      <div class="kpi"><i class="dot"></i><div class="lbl">صافي التوفير خلال 5 سنوات</div><div class="val">$ ${n(f.net5y)}</div><div class="hint">توفير تراكمي</div></div>
+      <div class="kpi"><i class="dot"></i><div class="lbl">صافي التوفير خلال 5 سنوات</div><div class="val"><span class="ltr">$ ${n(f.net5y)}</span></div><div class="hint">توفير تراكمي</div></div>
       <div class="kpi"><i class="dot"></i><div class="lbl">إيقاف المولد</div><div class="val">${day.offGenHours} ساعة/يوم</div><div class="hint">${n(day.offGenHours * 365)} ساعة سنوياً</div></div>
-      <div class="kpi"><i class="dot green"></i><div class="lbl">التغطية النظيفة</div><div class="val">${cleanPct} %</div><div class="hint">من حمل يومي ${n(dailyLoad)} kWh</div></div>
+      <div class="kpi"><i class="dot green"></i><div class="lbl">التغطية النظيفة</div><div class="val"><span class="ltr">${cleanPct} %</span></div><div class="hint">من حمل يومي <span class="ltr">${n(dailyLoad)} kWh</span></div></div>
     </div>
   </div>
 
@@ -244,11 +245,11 @@ export function feasibilityHtml(f: Feas, m: FeasMeta, date = new Date()) {
   ${topbar}
   ${secHead("05 — ساعات التغطية", "كم تكفي المنظومة نهاراً وليلاً؟")}
   <div class="card">
-    <div class="kv-row"><span>ساعات التغطية النهارية (شمس مباشرة)</span><b>${day.solarHours} ساعات — ${n(m.kwp, 1)} kWp</b></div>
-    <div class="kv-row"><span>ساعات التغطية الليلية (تفريغ البطاريات)</span><b>${day.batHours} ساعات — ${n(day.usableBatKwh)} kWh صافي</b></div>
+    <div class="kv-row"><span>ساعات التغطية النهارية (شمس مباشرة)</span><b>${day.solarHours} ساعات — <span class="ltr">${n(m.kwp, 1)} kWp</span></b></div>
+    <div class="kv-row"><span>ساعات التغطية الليلية (تفريغ البطاريات)</span><b>${day.batHours} ساعات — <span class="ltr">${n(day.usableBatKwh)} kWh</span> صافي</b></div>
     <div class="kv-row"><span>ساعات الاستغناء التام عن المولد</span><b>${day.offGenHours} ساعة/يوم</b></div>
     <div class="kv-row"><span>ساعات تشغيل المولد المتبقية</span><b>${day.remGenHours} ساعة/يوم</b></div>
-    <div class="kv-row"><span>نسبة الاستغناء عن المولد من اليوم</span><b>${n(day.offGenPct, 1)}%</b></div>
+    <div class="kv-row"><span>نسبة الاستغناء عن المولد من اليوم</span><b class="ltr">${n(day.offGenPct, 1)}%</b></div>
     <div class="kv-row"><span>ساعات إراحة المولد سنوياً</span><b>${n(day.offGenHours * 365)} ساعة/سنة</b></div>
     <div class="bar-wrap">
       <div class="bar-lbl">توزيع ساعات اليوم حسب المصدر — بدون منظومة</div>
@@ -287,11 +288,11 @@ export function feasibilityHtml(f: Feas, m: FeasMeta, date = new Date()) {
         <div class="std-row"><span>خفض تقديري لعمرات وزيوت وفلاتر المولد</span><b>${cleanPct}%</b></div>
       </div>
       <div>
-        <div class="std-row"><span>الألواح الشمسية</span><b>IEC 61215 / IEC 61730</b></div>
-        <div class="std-row"><span>الإنفرترات</span><b>IEC 62109 / IEC 62116</b></div>
-        <div class="std-row"><span>بطاريات الليثيوم</span><b>IEC 62619 / UN38.3</b></div>
-        <div class="std-row"><span>الكابلات والحمايات</span><b>IEC 62930 / IEC 61643</b></div>
-        <div class="std-row"><span>مراقبة الأداء</span><b>IEC 61724</b></div>
+        <div class="std-row"><span>الألواح الشمسية</span><b class="ltr">IEC 61215 / IEC 61730</b></div>
+        <div class="std-row"><span>الإنفرترات</span><b class="ltr">IEC 62109 / IEC 62116</b></div>
+        <div class="std-row"><span>بطاريات الليثيوم</span><b class="ltr">IEC 62619 / UN38.3</b></div>
+        <div class="std-row"><span>الكابلات والحمايات</span><b class="ltr">IEC 62930 / IEC 61643</b></div>
+        <div class="std-row"><span>مراقبة الأداء</span><b class="ltr">IEC 61724</b></div>
       </div>
     </div>
   </div>

@@ -34,7 +34,7 @@ export function cashFlowBarChart(f: Feas) {
     .map((v) => {
       const y = Y(v);
       return `<line x1="${P.l}" y1="${y}" x2="${W - P.r}" y2="${y}" stroke="${v === 0 ? "#374151" : "#e5e7eb"}" stroke-width="${v === 0 ? 1.2 : 0.8}"/>` +
-        `<text x="${P.l - 8}" y="${y + 3}" text-anchor="end" font-size="9" fill="#6b7280">${fmtK(v)}</text>`;
+        `<text x="${P.l - 8}" y="${y + 3}" text-anchor="end" font-size="9" fill="#6b7280" direction="ltr" unicode-bidi="isolate">${fmtK(v)}</text>`;
     })
     .join("");
 
@@ -60,7 +60,7 @@ export function cashFlowBarChart(f: Feas) {
         })()
       : "";
 
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%">
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" direction="ltr">
     ${grid}
     ${bars}
     <path d="${line}" fill="none" stroke="#111827" stroke-width="2"/>
