@@ -4,6 +4,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { ArrowRight, Ban, RotateCcw, Trash2, X } from "lucide-react";
 import { deleteChat, getMessages, listDeletedChats, restoreChat } from "@/lib/crm.functions";
 import { offlineQuery } from "@/lib/offline-cache";
+import { useBackLayer } from "@/lib/use-back-layer";
 
 /** Press-and-hold handlers. `fired()` is true right after a long press, so the click that follows can be ignored. */
 export function useLongPress(ms: number, onLong: () => void) {
@@ -29,6 +30,7 @@ export function ChatActions({ pw, c, onClose, onDone }: { pw: string; c: Target;
   const [ask, setAsk] = useState<null | boolean>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  useBackLayer(ask !== null, () => { if (!busy) setAsk(null); });
   const run = async (block: boolean) => {
     setBusy(true); setErr("");
     try {
@@ -84,6 +86,7 @@ export function DeletedChats({ pw, onClose }: { pw: string; onClose: () => void 
   const [view, setView] = useState<(typeof rows)[number] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  useBackLayer(view !== null, () => setView(null));
   const shown = rows.filter((r) => (tab === "blocked") === !!r.blocked);
   const back = async (id: string) => {
     setBusy(id); setErr("");

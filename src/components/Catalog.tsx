@@ -7,6 +7,7 @@ import { listCatalog, saveCatalogItem, createCatalogItem, deleteCatalogItem } fr
 import { offlineQuery } from "@/lib/offline-cache";
 import { AutoRulesDialog } from "@/components/AutoRulesDialog";
 import { rulesOf, type CatItem } from "@/lib/auto-rules";
+import { useBackLayer } from "@/lib/use-back-layer";
 
 type Row = Awaited<ReturnType<typeof listCatalog>>[number];
 
@@ -94,6 +95,10 @@ export function Catalog({ pw }: { pw: string }) {
   };
   const [ruleKey, setRuleKey] = useState<string | null>(null);
   const ruleItem = ruleKey ? rows.find((r) => r.key === ruleKey) : null;
+  useBackLayer(Boolean(editing), () => setEditing(null));
+  useBackLayer(adding !== false, () => setAdding(false));
+  useBackLayer(catDlg, () => setCatDlg(false));
+  useBackLayer(Boolean(ruleItem), () => setRuleKey(null));
   const [openSet, setOpenSet] = useState<Set<string>>(new Set());
   const shown = rows.filter((r) => r.kind === tab && (r.name.includes(q) || r.key.includes(q)));
   const isOpen = (id: string) => !!q || openSet.has(id);

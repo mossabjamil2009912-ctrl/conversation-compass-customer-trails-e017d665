@@ -13,6 +13,7 @@ import { EquationDetails } from "@/components/EquationDetails";
 import { HoursPicker } from "@/components/HoursPicker";
 import { dailyFromInput, hourlyProfile, nightPctFromHours, operatingHoursCount, type HourPeriod, type KwhUnit } from "@/lib/load-hours";
 import { inverterOptions, inverterOptionsForLoad, buildSystem, groupBySize, brandOf, BRAND_LABEL, type InvPick } from "@/lib/sizing";
+import { useBackLayer } from "@/lib/use-back-layer";
 import { lvChoices, lvCatalogItem, lvBatOf, lvBatSizes, lvProtectionSwap, LV_BAT_LABELS, LV_SIZE_OF, type LvBatOpt } from "@/lib/lv-battery";
 import { applyStorage, hvCapacity, storageAvailable, STORAGE_LABELS, STORAGE_GROUPS, type StorageChoice, type StorageGroup } from "@/lib/storage";
 import { extraBundles, isExtraKey, MOUNT_PREFIX, offersExtras, type ExtraSel } from "@/lib/extra-bundles";
@@ -777,6 +778,11 @@ export function QuoteBuilder({ pw, initialCustomerId, userMode = false }: { pw: 
     setInvs(null); setInvKw(null); setDnPicked(false); setDnLate(false); setValOk(false);
     setPath(null); setComM(null); setKwhUnit("month"); setDnMode("preset"); setPeriods([{ from: 8, to: 22 }]); setDaily("");
   };
+  useBackLayer(Boolean(userMode && path), uBack);
+  useBackLayer(showHist, () => setShowHist(false));
+  useBackLayer(showEqD, () => setShowEqD(false));
+  useBackLayer(share, () => { if (!busy) setShare(false); });
+  useBackLayer(Boolean(preview), closePreview);
   const uBig = "rounded-xl border px-3 py-3 text-sm font-bold";
 
   // Wheel anywhere on the screen scrolls the items table (desktop layout locks outer scroll);

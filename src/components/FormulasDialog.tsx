@@ -7,6 +7,7 @@ import { offlineQuery } from "@/lib/offline-cache";
 import { DEFAULT_FORMULAS, applyFormulas, type Formulas } from "@/lib/formulas";
 import { BOT_PRESETS } from "@/lib/bot-presets";
 import { PRESETS, comKeyOf, panelsOf, defaultPresetItems } from "@/components/QuoteBuilder";
+import { useBackLayer } from "@/lib/use-back-layer";
 
 const RES_INV = /^INV_[A-Z]+_(8|12)K_1P$/;
 const RES = BOT_PRESETS.filter((p) => p.type !== "com");
@@ -87,6 +88,7 @@ function Eq({ n, title, children }: { n: number; title: string; children: React.
 }
 
 export function FormulasDialog({ pw, code, onClose }: { pw: string; code: string; onClose: () => void }) {
+  useBackLayer(true, onClose);
   const qc = useQueryClient();
   const get = useServerFn(getFormulas), save = useServerFn(saveFormulas), getK = useServerFn(getKwhPrice), saveK = useServerFn(setKwhPrice);
   const [f, setF] = useState<Formulas | null>(null);

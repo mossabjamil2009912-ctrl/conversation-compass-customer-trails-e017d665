@@ -7,6 +7,7 @@ import { itemsFromLines, itemLabel } from "@/lib/report-items";
 import { getStudySite } from "@/lib/user-reports.functions";
 import { CITY_AR, DIR_LABEL, simulate, SANAA_SITE, type Direction, type SystemSpec } from "@/lib/pvsyst-calc";
 import type { SldOrientation, SldTheme } from "@/lib/sld-pdf";
+import { useBackLayer } from "@/lib/use-back-layer";
 
 export type ReportLine = { key: string; name: string; qty: number; price?: number | undefined; category?: string | null | undefined; specs?: string[] | undefined };
 const digits = (s: string) => s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
@@ -129,6 +130,8 @@ export function UserReports({ lines, total, dailyKwh, loads, city, customer }: {
   });
   const printHtml = () => { const w = window.open("", "_blank"); if (!w || !view?.html) return; w.document.write(view.html.replace("</body>", "<script>onload=()=>print()</script></body>")); w.document.close(); };
   const close = () => { if (view?.url) URL.revokeObjectURL(view.url); setView(null); };
+  useBackLayer(dlg !== null, () => { if (!busy) setDlg(null); });
+  useBackLayer(view !== null, close);
 
   if (!spec) return null;
   return <>

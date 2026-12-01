@@ -31,3 +31,4 @@ use the editor.
 
 - Quote-user RPCs carry the server-sealed session through a same-origin, memory-only header transport; never expose an admin session token. Why: embedded browsers may block cookies while quote ownership must remain enforced.
 - Embedded or sw-bypassed pages neither restore nor persist app query snapshots, and delete only app snapshot keys. Why: stale fallback data must not conceal failed live reads or erase queued messages.
+- Every dismissible UI layer (modal, drawer, sub-tab, or multi-step wizard past step 0) registers with `useBackLayer` from `src/lib/use-back-layer.ts`. Why: mobile hardware/gesture Back must step back inside the app and only exit from the root screen.

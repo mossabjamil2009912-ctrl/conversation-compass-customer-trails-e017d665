@@ -8,6 +8,7 @@ import { tieredOptions, tiersDayNight, dailyNeed, dailyProduction, type DayNight
 import { actsKwhPrice, actsQuoteRequest, actsListEngineers, actsGetEngineer, actsServiceRequest, actsRegister, actsUpload, actsReportReview } from "@/lib/acts.functions";
 import { offlineQuery } from "@/lib/offline-cache";
 import { SPECIALTIES, SERVICES, REG_SERVICES, GOVERNORATES, fileToB64 } from "@/lib/acts-data";
+import { useBackLayer } from "@/lib/use-back-layer";
 
 export const Route = createFileRoute("/acts")({
   head: () => ({
@@ -46,6 +47,19 @@ function Done({ t, onBack }: { t: string; onBack: () => void }) {
 
 function Acts() {
   const [tab, setTab] = useState<Tab>("quote");
+  const [tabStack, setTabStack] = useState<Tab[]>([]);
+  const switchTab = (next: Tab) => {
+    if (next === tab) return;
+    setTabStack((prev) => (next === "quote" ? [] : [...prev, tab]));
+    setTab(next);
+  };
+  useBackLayer(tab !== "quote", () => {
+    setTabStack((prev) => {
+      const back = prev[prev.length - 1] ?? "quote";
+      setTab(back);
+      return prev.slice(0, -1);
+    });
+  });
   const tabs: { k: Tab; l: string; i: typeof Sun }[] = [
     { k: "quote", l: "عرض سعر", i: Sun }, { k: "engineers", l: "المهندسون", i: Users }, { k: "join", l: "انضم إلينا", i: GraduationCap },
   ];
@@ -64,7 +78,7 @@ function Acts() {
       </main>
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-ink text-ink-foreground">
         <div className="mx-auto grid max-w-3xl grid-cols-3">
-          {tabs.map((t) => <button key={t.k} onClick={() => setTab(t.k)} className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold ${tab === t.k ? "text-primary" : "opacity-80"}`}>
+          {tabs.map((t) => <button key={t.k} onClick={() => switchTab(t.k)} className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold ${tab === t.k ? "text-primary" : "opacity-80"}`}>
             <t.i className="h-5 w-5" />{t.l}</button>)}
         </div>
       </nav>
@@ -102,6 +116,11 @@ function QuoteFlow() {
   const bats = path === "res" || (inv && Number(inv) <= 20) || (invMode === "load" && Number(inv) <= 20) ? ["Hithium 16kWh", "Fidus 16kWh", "UF5000 5.12kWh", "Fidus Pro 5.12kWh"] : ["بطاريات جهد عالي (HV)", "كابينة تخزين", "رف بطاريات"];
   const reset = () => { setStep(0); setAmount(""); setPick(""); setReports([]); setNight(50); setInvMode(null); setInv(""); setBat(""); };
   const sysText = `${pick}${askInv && inv ? ` | ${invMode === "load" ? `أقصى حمل تشغيلي: ${inv} kW` : `الإنفرتر: ${inv} كيلو`}` : ""}${bat ? ` | التخزين: ${bat}` : ""}`;
+  useBackLayer(step > 0, () => {
+    if (step === 7) return reset();
+    if (step === 4) return setStep(askInv ? 3 : 2);
+    setStep((s) => Math.max(0, s - 1));
+  });
 
   if (step === 7) return <Done t="تم استلام طلب عرض السعر، سيتواصل معك فريق أكتس عبر واتساب قريباً." onBack={reset} />;
   return (
@@ -179,6 +198,8 @@ function Engineers() {
   const [q, setQ] = useState(""); const [sp, setSp] = useState(""); const [gov, setGov] = useState(""); const [svc, setSvc] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const [reqFor, setReqFor] = useState<Eng | null | undefined>(undefined);
+  useBackLayer(Boolean(open), () => setOpen(null));
+  useBackLayer(reqFor !== undefined, () => setReqFor(undefined));
   const shown = data.filter((e) => (!sp || e.specialty === sp) && (!gov || e.governorate === gov) && (!svc || e.services.includes(svc)) && (!q || `${e.name} ${e.skills.join(" ")} ${e.city ?? ""}`.includes(q)))
     .sort((a, b) => b.avg - a.avg);
   if (reqFor !== undefined) return <ServiceRequest eng={reqFor} onClose={() => setReqFor(undefined)} />;
@@ -299,6 +320,8 @@ function Join() {
   const [projects, setProjects] = useState<{ title: string; desc: string; images: string[] }[]>([]);
   const [busy, setBusy] = useState(false); const [err, setErr] = useState(""); const [done, setDone] = useState(false);
   const ok = [a.name.trim().length >= 2 && a.phone.replace(/\D/g, "").length >= 6, !!a.specialty, true, true, true, true, true, true][s];
+  useBackLayer(done, () => { setDone(false); setS(0); });
+  useBackLayer(!done && s > 0, () => setS((prev) => Math.max(0, prev - 1)));
   if (done) return <Done t="تم إرسال طلب التسجيل للإدارة للمراجعة والاعتماد، وسنبلغك عبر واتساب." onBack={() => { setDone(false); setS(0); }} />;
   const set = (k: keyof typeof a) => (e: { target: { value: string } }) => setA({ ...a, [k]: e.target.value });
   return (

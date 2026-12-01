@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { WaText } from "@/components/WaText";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { useBackLayer } from "@/lib/use-back-layer";
 import { ArrowRight, FileText, Search, Phone, MapPin, Sun, MessageCircle, Lock, Send, Bell, BellOff, Bot, User, Moon, Copy, Check, Clock, Download, Info, StickyNote, Headphones, LayoutGrid, Image as ImageIcon, Inbox, ShoppingCart, UserPlus, Wallet } from "lucide-react";
 
 let audioCtx: AudioContext | null = null;
@@ -205,6 +206,21 @@ function Dashboard({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   const [filter, setFilter] = useState<Stage | "all">("all");
   const [openId, setOpenId] = useState<string | null>(null);
   const [view, setView] = useState<"chats" | "orders" | "reports" | "tickets" | "catalog" | "quote" | "flow" | "acts">("chats");
+  type MainView = typeof view;
+  const [, setViewStack] = useState<MainView[]>([]);
+  const switchView = (next: MainView) => {
+    if (next === view) return;
+    setViewStack((prev) => (next === "chats" ? [] : [...prev, view]));
+    setView(next);
+  };
+  useBackLayer(view !== "chats", () => {
+    setViewStack((prev) => {
+      const back = prev[prev.length - 1] ?? "chats";
+      setView(back);
+      return prev.slice(0, -1);
+    });
+  });
+  useBackLayer(openId !== null, () => setOpenId(null));
   const { data: rep } = useReports(pw);
   const pendingReports = (rep?.requests ?? []).filter((r) => r.status === "pending").length;
   // إشعار تفاعلي عند وصول طلب تقرير PVsyst أو مخطط SLD جديد
@@ -230,6 +246,7 @@ function Dashboard({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [info, setInfo] = useState(false);
   useEffect(() => { setInfo(false); }, [openId]);
+  useBackLayer(info, () => setInfo(false));
   const shown = useMemo(() => customers.filter((c) =>
     (filter === "all" || c.stage === filter) &&
     (!unreadOnly || c.unread > 0) &&
@@ -294,6 +311,9 @@ function Dashboard({ pw, onLogout }: { pw: string; onLogout: () => void }) {
   // ضغط مطوّل على محادثة: حذف / حذف نهائياً — وضغط 5 ثوانٍ على «المحادثات»: المحذوفات
   const [actFor, setActFor] = useState<Cust | null>(null);
   const [showDeleted, setShowDeleted] = useState(false);
+  useBackLayer(showActs, () => setShowActs(false));
+  useBackLayer(actFor !== null, () => setActFor(null));
+  useBackLayer(showDeleted, () => setShowDeleted(false));
   const chatsHold = useLongPress(5000, () => setShowDeleted(true));
   const rowT = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rowFired = useRef(false);
@@ -322,7 +342,7 @@ function Dashboard({ pw, onLogout }: { pw: string; onLogout: () => void }) {
           <nav className="order-last grid w-full grid-cols-5 items-center gap-0.5 md:order-none md:flex md:w-auto md:flex-1 md:justify-center">
             {tabs.map((t) => (
               <button key={t.k} {...(t.k === "chats" ? chatsHold.handlers : {})} style={t.k === "chats" ? { touchAction: "manipulation", WebkitTouchCallout: "none", userSelect: "none" } : undefined}
-                onClick={() => { if (t.k === "chats" && chatsHold.fired()) return; setView(t.k); if (t.k !== "chats") setOpenId(null); }}
+                onClick={() => { if (t.k === "chats" && chatsHold.fired()) return; switchView(t.k); if (t.k !== "chats") setOpenId(null); }}
                 className={`relative flex min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-0.5 py-1 text-[10px] font-semibold leading-tight md:flex-row md:gap-1 md:px-2 md:text-xs ${view === t.k ? "bg-primary text-primary-foreground shadow" : "hover:bg-ink-foreground/10"}`}>
                 <t.i className="h-3.5 w-3.5 shrink-0" /><span className="max-w-full text-center">{t.l}</span>
                 {t.n > 0 && <span className="absolute -top-1 left-1 rounded-full bg-destructive px-1.5 text-[10px] font-bold text-destructive-foreground">{t.n}</span>}
@@ -348,7 +368,7 @@ function Dashboard({ pw, onLogout }: { pw: string; onLogout: () => void }) {
         <div className="fixed inset-x-2 top-2 z-40 mx-auto flex max-w-md items-center gap-2 rounded-xl border border-primary/40 bg-card p-3 shadow-2xl animate-in slide-in-from-top">
           <FileBarChart className="h-5 w-5 shrink-0 text-primary" />
           <p className="min-w-0 flex-1 text-sm">وصل طلب {repAlert.kind === "sld" ? "مخطط SLD" : "تقرير PVsyst"} من <b>{repAlert.name}</b></p>
-          <button onClick={() => { setAutoOpenRep(repAlert.id); setView("reports"); setRepAlert(null); }} className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground">معاينة وإرسال</button>
+          <button onClick={() => { setAutoOpenRep(repAlert.id); switchView("reports"); setRepAlert(null); }} className="shrink-0 rounded-lg bg-primary px-3 py-1.5 text-xs font-bold text-primary-foreground">معاينة وإرسال</button>
           <button onClick={() => setRepAlert(null)} aria-label="إغلاق" className="shrink-0 rounded-md p-1 hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
       )}
@@ -358,7 +378,7 @@ function Dashboard({ pw, onLogout }: { pw: string; onLogout: () => void }) {
         : view === "reports" ? <div className="rounded-xl border border-border bg-card lg:min-h-0 lg:flex-1 lg:overflow-y-auto"><Reports pw={pw} autoOpenId={autoOpenRep} onAutoOpened={() => setAutoOpenRep(null)} /></div>
         : view === "tickets" ? <div className="rounded-xl border border-border bg-card lg:min-h-0 lg:flex-1 lg:overflow-y-auto"><Tickets pw={pw} /></div>
         : view === "catalog" ? <div className="rounded-xl border border-border bg-card lg:min-h-0 lg:flex-1 lg:overflow-y-auto"><Catalog pw={pw} /></div>
-        : view === "acts" ? <div className="rounded-xl border border-border bg-card lg:min-h-0 lg:flex-1 lg:overflow-y-auto"><ActsAdmin pw={pw} onOpenApp={() => setShowActs(true)} onOpenChat={async (phone, name) => { const r = await openChat({ data: { pw, phone, name } }); await qcAll.invalidateQueries({ queryKey: ["customers"] }); setView("chats"); setOpenId(r.id); }} /></div>
+        : view === "acts" ? <div className="rounded-xl border border-border bg-card lg:min-h-0 lg:flex-1 lg:overflow-y-auto"><ActsAdmin pw={pw} onOpenApp={() => setShowActs(true)} onOpenChat={async (phone, name) => { const r = await openChat({ data: { pw, phone, name } }); await qcAll.invalidateQueries({ queryKey: ["customers"] }); switchView("chats"); setOpenId(r.id); }} /></div>
         : view === "flow" ? <div className="rounded-xl border border-border bg-card lg:min-h-0 lg:flex-1 lg:overflow-y-auto"><FlowPinGate pw={pw}><BotFlow pw={pw} /></FlowPinGate></div>
         : view === "quote" ? <div className="rounded-xl border border-border bg-background lg:min-h-0 lg:flex-1 lg:overflow-hidden"><QuoteBuilder pw={pw} /></div> : <>
         <div className="lg:grid lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_auto] lg:gap-3">
