@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { RotateCw, ZoomIn, ZoomOut } from "lucide-react";
+import { usePinchZoom } from "@/lib/use-pinch-zoom";
 
 // Renders every PDF page as a sharp image so phones show it inline.
 // Wide pages (like the SLD) turn sideways on portrait phones to fill the screen; zoom stays crisp.
@@ -8,72 +9,10 @@ export function PdfView({ url, autoRotate = true }: { url: string; autoRotate?: 
   const box = useRef<HTMLDivElement>(null);
   const [err, setErr] = useState("");
   const [rotate, setRotate] = useState<boolean | null>(autoRotate ? null : false);
-  const [zoom, setZoom] = useState(1);
-  const scroller = useRef<HTMLDivElement>(null);
-  const zoomRef = useRef(1);
+  const { scroller, zoom, zoomAt } = usePinchZoom({ min: 1, max: 5, initial: 1 });
   // Zoom level the pages were last drawn for; redrawn sharp shortly after zooming stops.
   const [sharpZoom, setSharpZoom] = useState(1);
   useEffect(() => { const t = setTimeout(() => setSharpZoom(zoom), 300); return () => clearTimeout(t); }, [zoom]);
-  zoomRef.current = zoom;
-  // Zoom around a screen point (mouse/fingers) so the spot under it stays put.
-  const zoomAt = (next: number, cx?: number, cy?: number) => {
-    const sc = scroller.current; if (!sc) return;
-    const z = zoomRef.current;
-    next = Math.min(5, Math.max(1, next));
-    if (next === z) return;
-    const r = sc.getBoundingClientRect();
-    const px = (cx ?? r.left + r.width / 2) - r.left, py = (cy ?? r.top + r.height / 2) - r.top;
-    const k = next / z;
-    const sl = (sc.scrollLeft + px) * k - px, st = (sc.scrollTop + py) * k - py;
-    zoomRef.current = next; setZoom(next);
-    requestAnimationFrame(() => {
-      // Keep the pan inside the real bounds so the pages never stick above/left of the start.
-      sc.scrollLeft = Math.max(0, Math.min(sl, sc.scrollWidth - sc.clientWidth));
-      sc.scrollTop = Math.max(0, Math.min(st, sc.scrollHeight - sc.clientHeight));
-    });
-  };
-  const zoomAtRef = useRef(zoomAt); zoomAtRef.current = zoomAt;
-  useEffect(() => {
-    const sc = scroller.current; if (!sc) return;
-    // Plain wheel scrolls the pages; Ctrl/⌘ + wheel (and touchpad pinch) zooms around the pointer.
-    const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      const dy = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1);
-      zoomAtRef.current(zoomRef.current * Math.exp(-dy * 0.002), e.clientX, e.clientY);
-    };
-    // Two-finger pinch on touch screens.
-    let start: { d: number; z: number } | null = null;
-    const dist = (t: TouchList) => Math.hypot(t[0]!.clientX - t[1]!.clientX, t[0]!.clientY - t[1]!.clientY);
-    const onStart = (e: TouchEvent) => { if (e.touches.length === 2) start = { d: dist(e.touches), z: zoomRef.current }; };
-    const onMove = (e: TouchEvent) => {
-      if (e.touches.length !== 2 || !start) return;
-      e.preventDefault();
-      const cx = (e.touches[0]!.clientX + e.touches[1]!.clientX) / 2, cy = (e.touches[0]!.clientY + e.touches[1]!.clientY) / 2;
-      zoomAtRef.current(start.z * dist(e.touches) / start.d, cx, cy);
-    };
-    const onEnd = (e: TouchEvent) => { if (e.touches.length < 2) start = null; };
-    // Drag with the mouse to move around when zoomed.
-    let drag: { x: number; y: number; l: number; t: number } | null = null;
-    const onDown = (e: MouseEvent) => { if (e.button === 0 && !(e.target as HTMLElement).closest("button")) drag = { x: e.clientX, y: e.clientY, l: sc.scrollLeft, t: sc.scrollTop }; };
-    const onMouseMove = (e: MouseEvent) => { if (drag) { sc.scrollLeft = drag.l - (e.clientX - drag.x); sc.scrollTop = drag.t - (e.clientY - drag.y); } };
-    const onUp = () => { drag = null; };
-    const onDbl = (e: MouseEvent) => zoomAtRef.current(zoomRef.current > 1 ? 1 : 2.5, e.clientX, e.clientY);
-    sc.addEventListener("wheel", onWheel, { passive: false });
-    sc.addEventListener("touchstart", onStart, { passive: true });
-    sc.addEventListener("touchmove", onMove, { passive: false });
-    sc.addEventListener("touchend", onEnd);
-    sc.addEventListener("mousedown", onDown);
-    sc.addEventListener("dblclick", onDbl);
-    window.addEventListener("mousemove", onMouseMove);
-    window.addEventListener("mouseup", onUp);
-    return () => {
-      sc.removeEventListener("wheel", onWheel); sc.removeEventListener("touchstart", onStart);
-      sc.removeEventListener("touchmove", onMove); sc.removeEventListener("touchend", onEnd);
-      sc.removeEventListener("mousedown", onDown); sc.removeEventListener("dblclick", onDbl);
-      window.removeEventListener("mousemove", onMouseMove); window.removeEventListener("mouseup", onUp);
-    };
-  }, []);
   const docRef = useRef<{ url: string; doc: Promise<PDFDocumentProxy> } | null>(null);
   useEffect(() => {
     let dead = false;

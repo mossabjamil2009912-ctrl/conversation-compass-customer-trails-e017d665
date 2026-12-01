@@ -1,4 +1,5 @@
 import { PdfView } from "@/components/PdfView";
+import { HtmlZoomView } from "@/components/HtmlZoomView";
 // User-mode study buttons shown after the quote: PVsyst, SLD diagram, economic feasibility.
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
@@ -181,7 +182,9 @@ export function UserReports({ lines, total, dailyKwh, loads, city, customer }: {
           </>}
           <button type="button" aria-label="إغلاق" onClick={close} className="rounded-md p-1.5 hover:bg-muted"><X className="h-4 w-4" /></button>
         </div>
-        {view.url ? <div className="flex min-h-0 w-full flex-1 flex-col bg-background"><PdfView url={view.url} autoRotate={!view.isSld} /></div> : <iframe title={view.title} srcDoc={view.html} className="min-h-0 w-full flex-1 bg-background" />}
+        <div className="flex min-h-0 w-full flex-1 flex-col bg-background">
+          {view.url ? <PdfView url={view.url} autoRotate={!view.isSld} /> : <HtmlZoomView title={view.title} html={view.html ?? ""} />}
+        </div>
         <div className="flex flex-wrap gap-2 border-t p-2">
           {view.url ? <button type="button" onClick={() => save(view.url!, view.file)} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-primary py-2 text-sm font-bold text-primary-foreground"><Download className="h-4 w-4" />حفظ PDF</button>
             : <button type="button" onClick={printHtml} className="flex flex-1 items-center justify-center gap-1 rounded-md bg-primary py-2 text-sm font-bold text-primary-foreground"><Printer className="h-4 w-4" />طباعة / حفظ PDF</button>}
