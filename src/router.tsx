@@ -9,7 +9,7 @@ export const getRouter = () => {
         staleTime: 30_000,
         gcTime: 30 * 24 * 60 * 60_000, // kept long so the on-device copy survives offline
         networkMode: "offlineFirst",
-        refetchOnWindowFocus: false,
+        refetchOnWindowFocus: true,
         refetchIntervalInBackground: false,
         placeholderData: (prev: unknown) => prev,
       },

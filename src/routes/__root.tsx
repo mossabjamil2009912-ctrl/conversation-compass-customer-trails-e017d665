@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persister";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
-import { registerOfflineWorker } from "../lib/pwa";
+import { isEmbeddedOrBypassed, registerOfflineWorker } from "../lib/pwa";
 import { UpdateGate } from "../components/UpdateGate";
 import { saveShell } from "../lib/offline-shell";
 import { markAppReady } from "../lib/manual-update";
@@ -145,8 +145,22 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useEffect(() => {
     void registerOfflineWorker();
-    void saveShell();
-    const onOnline = () => void saveShell();
+    const embedded = isEmbeddedOrBypassed();
+    const onOnline = () => {
+      if (embedded) void queryClient.invalidateQueries();
+      else void saveShell();
+    };
+    const onVis = () => {
+      if (embedded && document.visibilityState === "visible" && navigator.onLine) {
+        void queryClient.invalidateQueries();
+      }
+    };
+    if (embedded) {
+      if (navigator.onLine) void queryClient.invalidateQueries();
+      document.addEventListener("visibilitychange", onVis);
+    } else {
+      void saveShell();
+    }
     window.addEventListener("online", onOnline);
     // A page chunk from an older build/edit can vanish; reload once (per 30s) instead of a blank screen.
     const onPreload = (e: Event) => {
@@ -158,11 +172,15 @@ function RootComponent() {
       window.location.reload();
     };
     window.addEventListener("vite:preloadError", onPreload);
-    return () => { window.removeEventListener("online", onOnline); window.removeEventListener("vite:preloadError", onPreload); };
-  }, []);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("vite:preloadError", onPreload);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [queryClient]);
 
   return (
-    <PersistQueryClientProvider client={queryClient} persistOptions={{ persister, maxAge: 30 * 24 * 60 * 60_000, buster: "v1" }}>
+    <PersistQueryClientProvider client={queryClient} persistOptions={{ persister, maxAge: 30 * 24 * 60 * 60_000, buster: __APP_VERSION__ }}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <Outlet />
       <UpdateGate />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { needsUpdate } from "@/lib/app-update";
+import { clearAppCaches } from "@/lib/pwa";
 
 const KEY = "actes_update_tried";
 
@@ -13,7 +14,7 @@ async function applyUpdate() {
       sw.addEventListener("statechange", () => { if (sw.state === "activated") { clearTimeout(t); res(); } });
     });
   }
-  if ("caches" in window) await caches.delete("pages").catch(() => {});
+  await clearAppCaches();
   location.reload();
 }
 
