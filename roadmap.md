@@ -1,6 +1,6 @@
 # Embedded viewer reliability
-- [ ] Connect GitHub API in the new workspace; old connection IDs are invalid.
-- [ ] Connect n8n in the new workspace.
+- [x] Connect GitHub API in the new workspace; old connection IDs are invalid.
+- [x] Connect n8n in the new workspace.
 - [ ] Carry verified quote-user sessions without third-party cookies; keep admin and quote ownership protection.
 - [ ] Bypass and remove only app query snapshots in embedded/bypass mode.
 - [ ] Update viewer iframe permission hints in its GitHub repository; verify the saved change.

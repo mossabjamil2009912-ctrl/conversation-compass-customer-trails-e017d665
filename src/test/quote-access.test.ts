@@ -3,12 +3,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ mode: null as "user" | "admin" | null, quoteIds: [] as string[] }));
 vi.mock("@tanstack/react-start/server", () => ({
   useSession: vi.fn(async () => ({ data: { mode: state.mode, quoteIds: state.quoteIds } })),
+  sealSession: vi.fn(async () => "test-sealed-user-session"),
 }));
-import { passwordMatches, requireQuoteAccess } from "@/lib/quote-access.server";
+import { passwordMatches, requireQuoteAccess, sealQuoteUserSession } from "@/lib/quote-access.server";
 
 describe("Quote-only access", () => {
   beforeEach(() => { state.mode = null; state.quoteIds = []; });
   const secret = "test-only-session-encryption-key-of-64-characters-not-a-real-secret";
+  it("seals a verified user session for cookie-independent transport", async () => {
+    state.mode = "user";
+    expect(await sealQuoteUserSession(secret)).toBe("test-sealed-user-session");
+  });
+  it("never exports an administrator session", async () => {
+    state.mode = "admin";
+    expect(await sealQuoteUserSession(secret)).toBe("");
+  });
+  it("never exports a signed-out session", async () => {
+    expect(await sealQuoteUserSession(secret)).toBe("");
+  });
   it("rejects quote reads without a verified session", async () => {
     await expect(requireQuoteAccess("", "test-admin", secret)).rejects.toThrow("غير مصرح");
   });
