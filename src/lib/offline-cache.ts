@@ -1,13 +1,24 @@
 // On-device copy of every screen's data, so the installed app still opens and shows
 // the last-known customers, chats, orders, tickets, catalog and quotes with no internet.
-import { get, set } from "idb-keyval";
+import { get, set, keys, delMany } from "idb-keyval";
+import { isEmbeddedOrBypassed } from "./pwa";
 
 const PREFIX = "actes-snapshot:";
 
 type Stamped<T> = { data: T; at: number };
 
+/** Remove app query copies only, never queued messages or unrelated storage. */
+export async function clearQuerySnapshots() {
+  try {
+    const stored = await keys();
+    await delMany(stored.filter((key) => typeof key === "string" &&
+      (key.startsWith(PREFIX) || key === "actes-crm-cache")));
+  } catch { /* Restricted storage must not prevent opening the app. */ }
+}
+
 /** Remembers the newest successful copy of a screen's data on the device. */
 export async function saveSnapshot<T>(key: string, data: T) {
+  if (isEmbeddedOrBypassed()) return;
   try {
     await set(PREFIX + key, { data, at: Date.now() } satisfies Stamped<T>);
   } catch {
@@ -17,6 +28,7 @@ export async function saveSnapshot<T>(key: string, data: T) {
 
 /** The copy saved on the device, or undefined if this screen was never opened online. */
 export async function loadSnapshot<T>(key: string): Promise<T | undefined> {
+  if (isEmbeddedOrBypassed()) return undefined;
   try {
     const v = await get<Stamped<T>>(PREFIX + key);
     return v?.data;

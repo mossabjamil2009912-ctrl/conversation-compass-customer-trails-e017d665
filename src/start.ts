@@ -2,6 +2,17 @@ import { createStart, createCsrfMiddleware, createMiddleware } from "@tanstack/r
 
 import { renderErrorPage } from "./lib/error-page";
 import { attachSupabaseAuth } from "@/integrations/supabase/auth-attacher";
+import { fetchWithQuoteSession, QUOTE_SESSION_HEADER } from "./lib/quote-session-transport";
+
+const quoteUserTransport = createMiddleware({ type: "function" })
+  .client(({ next }) => next({ fetch: fetchWithQuoteSession }))
+  .server(async ({ next }) => {
+    const result = await next();
+    const { sealQuoteUserSession } = await import("./lib/quote-access.server");
+    const { setResponseHeader } = await import("@tanstack/react-start/server");
+    setResponseHeader(QUOTE_SESSION_HEADER, await sealQuoteUserSession(process.env["QUOTE_SESSION_SECRET"]));
+    return result;
+  });
 
 const errorMiddleware = createMiddleware().server(async ({ next }) => {
   try {
@@ -32,6 +43,6 @@ const csrfMiddleware = createCsrfMiddleware({
 // user-managed Supabase project is connected, no middleware here sets Authorization, and the
 // project did not intentionally replace it.
 export const startInstance = createStart(() => ({
-  functionMiddleware: [attachSupabaseAuth],
+  functionMiddleware: [attachSupabaseAuth, quoteUserTransport],
   requestMiddleware: [errorMiddleware, csrfMiddleware],
 }));

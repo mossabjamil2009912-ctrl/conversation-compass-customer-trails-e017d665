@@ -6,6 +6,7 @@ import { isEmbeddedOrBypassed, registerOfflineWorker } from "../lib/pwa";
 import { UpdateGate } from "../components/UpdateGate";
 import { saveShell } from "../lib/offline-shell";
 import { markAppReady } from "../lib/manual-update";
+import { clearQuerySnapshots } from "../lib/offline-cache";
 import {
   Outlet,
   Link,
@@ -136,7 +137,11 @@ function RootShell({ children }: { children: ReactNode }) {
 }
 
 const persister = createAsyncStoragePersister({
-  storage: { getItem: (k) => idbGet(k), setItem: (k, v) => idbSet(k, v), removeItem: (k) => idbDel(k) },
+  storage: {
+    getItem: (k) => isEmbeddedOrBypassed() ? Promise.resolve(null) : idbGet(k),
+    setItem: (k, v) => isEmbeddedOrBypassed() ? Promise.resolve() : idbSet(k, v),
+    removeItem: (k) => idbDel(k),
+  },
   key: "actes-crm-cache",
   throttleTime: 2000,
 });
@@ -156,6 +161,7 @@ function RootComponent() {
       }
     };
     if (embedded) {
+      void clearQuerySnapshots();
       if (navigator.onLine) void queryClient.invalidateQueries();
       document.addEventListener("visibilitychange", onVis);
     } else {
