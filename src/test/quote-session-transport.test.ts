@@ -5,7 +5,7 @@ describe("quote session transport", () => {
   beforeEach(() => setQuoteSessionToken(""));
   afterEach(() => vi.unstubAllGlobals());
   it("carries the refreshed token to subsequent same-origin requests", async () => {
-    const request = vi.fn(async () => new Response("ok", { headers: { [QUOTE_SESSION_HEADER]: "test-seal" } }));
+    const request = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response("ok", { headers: { [QUOTE_SESSION_HEADER]: "test-seal" } }));
     vi.stubGlobal("fetch", request);
     await fetchWithQuoteSession("/rpc/login");
     expect(getQuoteSessionToken()).toBe("test-seal");
